@@ -23,4 +23,4 @@ USER 10001:10001
 
 EXPOSE 8080
 
-CMD ["java", "-Xms64m", "-Xmx256m", "-jar", "/app/woorisai.jar"]
+CMD ["java", "-XX:ActiveProcessorCount=2", "-Xms64m", "-Xmx256m", "-jar", "/app/woorisai.jar"]
