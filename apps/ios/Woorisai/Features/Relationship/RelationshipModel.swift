@@ -194,6 +194,9 @@ final class RelationshipModel {
   private var threadReadGeneration: UInt = 0
 
   @ObservationIgnored
+  private var activeThreadScreenID: UUID?
+
+  @ObservationIgnored
   private var commentWriteGeneration: UInt = 0
 
   /// Score submission completion is judged against this write generation, NOT `dataGeneration`:
@@ -596,8 +599,15 @@ final class RelationshipModel {
     }
   }
 
-  func cancelThreadReadForScreenExit(scoreChangeID: Int64) {
-    guard selectedThreadScoreChangeID == scoreChangeID else { return }
+  func openThreadScreen(scoreChangeID: Int64, screenID: UUID) {
+    activeThreadScreenID = screenID
+    loadThread(scoreChangeID: scoreChangeID)
+  }
+
+  func cancelThreadReadForScreenExit(scoreChangeID: Int64, screenID: UUID? = nil) {
+    // SwiftUI can deliver the old screen's disappearance after the same record reopened.
+    guard selectedThreadScoreChangeID == scoreChangeID, activeThreadScreenID == screenID else { return }
+    activeThreadScreenID = nil
     threadReadGeneration &+= 1
     threadTask?.cancel()
     threadTask = nil

@@ -638,6 +638,30 @@ struct RelationshipModelTests {
   }
 
   @Test
+  func delayedExitFromSameThreadDoesNotCancelReopenedScreen() async {
+    let service = ControlledThreadReadService()
+    let model = RelationshipModel(service: service)
+    let changeID = RelationshipFixtures.change.id
+    let oldScreen = UUID()
+    let newScreen = UUID()
+    model.openThreadScreen(scoreChangeID: changeID, screenID: oldScreen)
+    await relationshipExpectEventually { await service.threadRequestCount == 1 }
+    await service.succeedThreadRead()
+    await relationshipExpectEventually { model.threadState == .loaded }
+
+    model.openThreadScreen(scoreChangeID: changeID, screenID: newScreen)
+    await relationshipExpectEventually { await service.threadRequestCount == 2 }
+    model.cancelThreadReadForScreenExit(scoreChangeID: changeID, screenID: oldScreen)
+    #expect(model.threadState == .loading)
+    await service.succeedThreadRead()
+    await relationshipExpectEventually { model.threadState == .loaded }
+    #expect(model.selectedThread == RelationshipFixtures.thread)
+
+    model.cancelThreadReadForScreenExit(scoreChangeID: changeID, screenID: newScreen)
+    #expect(model.threadState == .idle)
+  }
+
+  @Test
   func navigatingToAnotherThreadSettlesIssuedCommentWriteWithoutMutatingSelection() async {
     let service = ControlledCommentWriteService()
     let model = RelationshipModel(service: service)

@@ -72,10 +72,9 @@ struct ScoreComposerSheet: View {
         isDirty || model.scoreSubmissionState == .submitting
           || model.scoreOutcomeRequiresConfirmation
       )
-      .confirmationDialog(
+      .alert(
         "작성 중인 마음을 지울까요?",
-        isPresented: $confirmsDiscard,
-        titleVisibility: .visible
+        isPresented: $confirmsDiscard
       ) {
         Button("초안 지우기", role: .destructive, action: discardAndDismiss)
         Button("계속 작성하기", role: .cancel) {}

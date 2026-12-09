@@ -64,10 +64,13 @@ final class CalendarModel {
   }
 
   func events(on day: Date) -> [CalendarEvent] {
-    let start = calendar.startOfDay(for: day)
-    guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return [] }
-    return events.filter { $0.startAt < end && $0.endAt > start }
+    return events.filter { overlaps($0, day: day) }
       .sorted { $0.startAt == $1.startAt ? $0.id < $1.id : $0.startAt < $1.startAt }
+  }
+
+  private func overlaps(_ event: CalendarEvent, day: Date) -> Bool {
+    guard let interval = calendar.dateInterval(of: .day, for: day) else { return false }
+    return event.startAt < interval.end && event.endAt > interval.start
   }
 
   func select(_ day: Date) { selectedDay = calendar.startOfDay(for: day) }
@@ -178,10 +181,14 @@ final class CalendarModel {
     )
   }
 
-  func create(_ draft: CalendarEventDraft) { mutate(draft: draft) { try await self.service.createCalendarEvent(draft) } }
+  func create(_ draft: CalendarEventDraft) {
+    mutate(draft: draft, keepSelectedDayIfVisible: false) { try await self.service.createCalendarEvent(draft) }
+  }
   func update(_ event: CalendarEvent, draft: CalendarEventDraft, as slot: ParticipantSlot) {
     guard event.canEdit(as: slot) else { notice = "수정 권한이 없어요."; return }
-    mutate(draft: draft) { try await self.service.updateCalendarEvent(id: event.id, draft: draft) }
+    mutate(draft: draft, keepSelectedDayIfVisible: true) {
+      try await self.service.updateCalendarEvent(id: event.id, draft: draft)
+    }
   }
   func delete(_ event: CalendarEvent, as slot: ParticipantSlot) {
     guard event.canEdit(as: slot) else { notice = "삭제 권한이 없어요."; return }
@@ -204,6 +211,18 @@ final class CalendarModel {
     }
   }
   func abandonUncertainMutation() { uncertainMutation = false; pendingDraft = nil; notice = nil }
+
+  func checkCalendarAfterUncertainSave() {
+    guard uncertainMutation, let pendingDraft else { return }
+    let day = pendingDraft.startAt
+    abandonUncertainMutation()
+    externalSelectionRevision &+= 1
+    let priorMonth = displayedMonth
+    showDay(day)
+    dayPanel = .expanded
+    if displayedMonth == priorMonth { load() }
+  }
+
   func clear() {
     generation += 1; sessionEpoch += 1; loadTask?.cancel(); mutationTask?.cancel()
     upcomingGeneration += 1; upcoming = .loading
@@ -211,7 +230,10 @@ final class CalendarModel {
     events = []; notice = nil; pendingDraft = nil; uncertainMutation = false; authenticationRequired = false
     isLoading = false; isMutating = false
   }
-  private func mutate(draft: CalendarEventDraft, action: @escaping @MainActor () async throws -> CalendarEvent) {
+  private func mutate(
+    draft: CalendarEventDraft, keepSelectedDayIfVisible: Bool,
+    action: @escaping @MainActor () async throws -> CalendarEvent
+  ) {
     guard !isMutating, !uncertainMutation else { return }
     isMutating = true; pendingDraft = draft; notice = nil
     let epoch = sessionEpoch
@@ -221,7 +243,12 @@ final class CalendarModel {
         guard !Task.isCancelled, epoch == sessionEpoch else { return }
         events.removeAll { $0.id == event.id }; events.append(event)
         isMutating = false; pendingDraft = nil
-        load()
+        let priorMonth = displayedMonth
+        if !keepSelectedDayIfVisible || !overlaps(event, day: selectedDay) {
+          showDay(event.startAt)
+        }
+        dayPanel = .expanded
+        if displayedMonth == priorMonth { load() }
       } catch {
         guard !Task.isCancelled, epoch == sessionEpoch else { return }
         isMutating = false

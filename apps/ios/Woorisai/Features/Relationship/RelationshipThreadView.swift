@@ -9,6 +9,7 @@ struct ScoreChangeThreadView: View {
   @State private var commentMediaModel: MediaAttachmentComposerModel
   @State private var latestScrollRequest = 0
   @State private var confirmsDraftDiscard = false
+  @State private var screenID = UUID()
   @FocusState private var isCommentFocused: Bool
 
   let scoreChangeID: Int64
@@ -84,10 +85,9 @@ struct ScoreChangeThreadView: View {
         }
       }
     }
-    .confirmationDialog(
+    .alert(
       "첨부한 사진·영상을 지우고 나갈까요?",
-      isPresented: $confirmsDraftDiscard,
-      titleVisibility: .visible
+      isPresented: $confirmsDraftDiscard
     ) {
       Button("첨부 지우고 나가기", role: .destructive, action: discardMediaAndDismiss)
       Button("계속 작성하기", role: .cancel) {}
@@ -98,14 +98,17 @@ struct ScoreChangeThreadView: View {
       successfulID == scoreChangeID ? .success : nil
     }
     .task(id: scoreChangeID) {
-      model.loadThread(scoreChangeID: scoreChangeID)
+      model.openThreadScreen(scoreChangeID: scoreChangeID, screenID: screenID)
     }
     .onAppear {
       mediaSessionCoordinator.registerTransient(commentMediaModel)
+      #if DEBUG
+        WoorisaiUITestService.seedThreadAttachmentIfRequested(in: commentMediaModel)
+      #endif
     }
     .onDisappear {
       isCommentFocused = false
-      model.cancelThreadReadForScreenExit(scoreChangeID: scoreChangeID)
+      model.cancelThreadReadForScreenExit(scoreChangeID: scoreChangeID, screenID: screenID)
       if currentCommentSubmissionState != .submitting && !hasUnknownCommentOutcome
         && !hasPendingCommentMedia
       {
@@ -304,11 +307,11 @@ struct ScoreChangeThreadView: View {
         }
       }
     }
-    .padding(.horizontal, WoorisaiSpacing.screenGutter)
-    .padding(.vertical, WoorisaiSpacing.small)
-    .woorisaiKeyboardActionBarSurface()
+    .woorisaiConversationComposerSurface(isInvalid: !commentIsWithinLimit)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("relationship.thread.composer")
+    .padding(.horizontal, WoorisaiSpacing.screenGutter)
+    .padding(.vertical, WoorisaiSpacing.xSmall)
   }
 
   private var commentTextField: some View {
@@ -321,17 +324,9 @@ struct ScoreChangeThreadView: View {
       .focused($isCommentFocused)
       .foregroundStyle(WoorisaiColor.Fg.neutral)
       .tint(WoorisaiColor.Fg.brand)
-      .padding(.horizontal, WoorisaiSpacing.medium)
+      .padding(.horizontal, WoorisaiSpacing.xSmall)
       .padding(.vertical, WoorisaiSpacing.small)
       .frame(minHeight: WoorisaiControlMetric.minimumTapTarget)
-      .background(
-        WoorisaiColor.Bg.layerFill,
-        in: RoundedRectangle(cornerRadius: WoorisaiRadius.medium, style: .continuous)
-      )
-      .overlay {
-        RoundedRectangle(cornerRadius: WoorisaiRadius.medium, style: .continuous)
-          .stroke(commentIsWithinLimit ? WoorisaiColor.Stroke.neutralWeak : WoorisaiColor.Stroke.critical, lineWidth: 1)
-      }
       .accessibilityIdentifier("relationship.thread.commentInput")
       // The counter only appears near the limit, so VoiceOver hears the remaining budget here — a
       // hint rather than a value, because the value has to stay the typed text.

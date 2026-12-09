@@ -771,10 +771,9 @@ private struct AppSettingsView: View {
       .navigationTitle("설정")
       .navigationBarTitleDisplayMode(.inline)
       .accessibilityIdentifier("settings.screen")
-      .confirmationDialog(
+      .alert(
         "앱을 잠글까요?",
-        isPresented: $confirmsSessionLock,
-        titleVisibility: .visible
+        isPresented: $confirmsSessionLock
       ) {
         Button("잠그기", role: .destructive, action: onLock)
           .accessibilityIdentifier("settings.lock.confirm")
@@ -782,10 +781,9 @@ private struct AppSettingsView: View {
       } message: {
         Text("작성 중인 글과 첨부가 정리돼요. 다시 들어올 땐 Face ID(설정해 둔 경우) 또는 PIN을 사용합니다.")
       }
-      .confirmationDialog(
+      .alert(
         "로그인 정보를 지울까요?",
-        isPresented: $confirmsForget,
-        titleVisibility: .visible
+        isPresented: $confirmsForget
       ) {
         Button("지우기", role: .destructive, action: onForget)
           .accessibilityIdentifier("settings.forget.confirm")
@@ -1115,6 +1113,20 @@ private struct UnavailableNotificationInstallationIDProvider:
       return scenario == .mediaRich || scenario == .diaryMediaEditorUnknownOutcome
     }
 
+    @MainActor private static var didSeedThreadAttachment = false
+
+    @MainActor static func seedThreadAttachmentIfRequested(in composer: MediaAttachmentComposerModel) {
+      let arguments = ProcessInfo.processInfo.arguments
+      guard scenario(arguments: arguments) == .relationship,
+        arguments.contains("--ui-test-thread-attachment"), !didSeedThreadAttachment,
+        let imageData = WoorisaiUITestFixtureImage.jpegData()
+      else { return }
+      didSeedThreadAttachment = true
+      try? composer.addPreparedAttachment(
+        kind: .image, fileName: "thread-draft.jpg", contentType: "image/jpeg", data: imageData
+      )
+    }
+
     static func corruptsFirstVideoLoad(arguments: [String]) -> Bool {
       scenario(arguments: arguments) == .mediaCorruptVideoThenRecovery
     }
@@ -1137,6 +1149,8 @@ private struct UnavailableNotificationInstallationIDProvider:
       case adaptiveContent
       case authenticationRejectedThenSuccess
       case calendarUX
+      case calendarMultiDayTimed
+      case calendarLostSaveResponse
       case diaryConflict
       case diaryCRUD
       case diaryEditorUnknownOutcome
@@ -1165,8 +1179,12 @@ private struct UnavailableNotificationInstallationIDProvider:
     }
 
     private let scenario: Scenario
-    var usesCalendarUXFixture: Bool { scenario == .calendarUX }
-    var addedCalendarFixtures: [CalendarEvent] = []
+    var usesCalendarUXFixture: Bool {
+      scenario == .calendarUX || scenario == .calendarMultiDayTimed || usesCalendarLostSaveResponse
+    }
+    var usesCalendarLostSaveResponse: Bool { scenario == .calendarLostSaveResponse }
+    var calendarFixtures: [CalendarEvent] = [WoorisaiUITestService.upcomingCalendarFixture]
+    var nextCalendarFixtureID: Int64 = 701
     private let credentialStore: InMemoryCredentialStore
     private var loginAttemptCount = 0
     private var credentialAttemptCount = 0
@@ -1188,6 +1206,9 @@ private struct UnavailableNotificationInstallationIDProvider:
       self.credentialStore = credentialStore
       diaryEntry = DebugDiaryFixtures.entry
       diaryComments = DebugDiaryFixtures.comments
+      if scenario == .calendarMultiDayTimed {
+        calendarFixtures = [Self.multiDayTimedCalendarFixture]
+      }
       if scenario == .diaryMediaEditorUnknownOutcome {
         diaryEntry = DebugDiaryFixtures.mediaEntry
       }

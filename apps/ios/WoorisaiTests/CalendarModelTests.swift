@@ -123,6 +123,25 @@ struct CalendarModelTests {
   }
 
   @Test
+  func movingAnEventAcrossMonthsRevealsTheNewDay() async throws {
+    let service = CalendarServiceStub()
+    let original = event()
+    let moved = event(start: "2026-12-01T00:30:00Z", end: "2026-12-01T01:30:00Z")
+    await service.setEvents([original])
+    await service.setUpdateResponse(moved)
+    let model = CalendarModel(service: service, initialDate: original.startAt, timeZone: .gmt)
+    model.inspect(original.startAt)
+    let draft = try CalendarEventDraft(title: moved.title, startAt: moved.startAt, endAt: moved.endAt, allDay: false, note: nil, kind: moved.kind)
+    model.update(original, draft: draft, as: .one)
+    await eventually { !model.isMutating && !model.isLoading }
+
+    #expect(model.selectedDay == date("2026-12-01T00:00:00Z"))
+    #expect(model.events(on: model.selectedDay) == [moved])
+    #expect(model.dayPanel == .expanded)
+    #expect(await service.lastRange == CalendarDateRange(from: "2026-12-01", to: "2026-12-31"))
+  }
+
+  @Test
   func uncertainWriteKeepsDraftWithoutAutomaticResend() async throws {
     let service = CalendarServiceStub()
     await service.setFailure(.transport)
@@ -161,6 +180,7 @@ private actor CalendarServiceStub: CalendarServing {
   var lastRange: CalendarDateRange?
   var createCount = 0
   var failure: WoorisaiAPIError?
+  var updateResponse: CalendarEvent?
   var createCompleted = false
   private var createDelay = false
   private var continuation: CheckedContinuation<Void, Never>?
@@ -168,6 +188,7 @@ private actor CalendarServiceStub: CalendarServing {
   func releaseCreate() { continuation?.resume(); continuation = nil }
   func setEvents(_ value: [CalendarEvent]) { events = value }
   func setFailure(_ value: WoorisaiAPIError) { failure = value }
+  func setUpdateResponse(_ value: CalendarEvent) { updateResponse = value }
   func listCalendarEvents(range: CalendarDateRange) async throws -> [CalendarEvent] { lastRange = range; return events }
   func createCalendarEvent(_ draft: CalendarEventDraft) async throws -> CalendarEvent {
     createCount += 1
@@ -177,6 +198,10 @@ private actor CalendarServiceStub: CalendarServing {
     return event()
   }
   func getCalendarEvent(id: Int64) async throws -> CalendarEvent { return event() }
-  func updateCalendarEvent(id: Int64, draft: CalendarEventDraft) async throws -> CalendarEvent { return event() }
+  func updateCalendarEvent(id: Int64, draft: CalendarEventDraft) async throws -> CalendarEvent {
+    guard let updateResponse else { return event() }
+    events = [updateResponse]
+    return updateResponse
+  }
   func deleteCalendarEvent(id: Int64) async throws {}
 }
