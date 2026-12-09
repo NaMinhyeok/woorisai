@@ -33,12 +33,47 @@ final class CalendarUITests: XCTestCase {
     XCTAssertTrue(app.buttons["calendar.event.edit"].exists)
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.buttons["calendar.day.disclosure"].waitForExistence(timeout: 5))
+    XCTAssertTrue(sameDate.isSelected)
     app.buttons["calendar.event.700"].tap()
     app.tabBars.buttons["우리 사이"].tap()
     XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
     shortcut.tap()
     XCTAssertTrue(app.buttons["calendar.day.disclosure"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["calendar.event.edit"].exists)
+  }
+
+  func testExpandingOneEventLeavesTheLastWeekVisible() {
+    let app = launch(scenario: "calendarUX")
+    let shortcut = app.buttons["relationship.upcomingEvent"]
+    guard shortcut.waitForExistence(timeout: 10) else { return XCTFail("Missing upcoming event") }
+    shortcut.tap()
+    let disclosure = app.buttons["calendar.day.disclosure"]
+    guard disclosure.waitForExistence(timeout: 5) else { return XCTFail("Missing selected day panel") }
+    let dates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.day.cell.")).allElementsBoundByIndex
+    guard let lastDate = dates.last else { return XCTFail("Missing last week") }
+    disclosure.tap()
+    XCTAssertEqual(disclosure.value as? String, "펼쳐짐")
+    XCTAssertTrue(app.buttons["calendar.event.700"].isHittable)
+    XCTAssertLessThanOrEqual(lastDate.frame.maxY, disclosure.frame.minY, "The single-row panel covers the last week")
+    XCTAssertTrue(lastDate.isHittable)
+  }
+
+  func testContinuingTimedEventShowsItsActualStartDate() throws {
+    let app = openCalendar(scenario: "calendarMultiDayTimed")
+    let calendar = Calendar.current
+    let today = calendar.startOfDay(for: .now)
+    let start = try XCTUnwrap(calendar.date(byAdding: .day, value: -2, to: today))
+    let cell = app.buttons["calendar.day.cell.\(today.timeIntervalSinceReferenceDate)"]
+    XCTAssertTrue(cell.waitForExistence(timeout: 5))
+    cell.tap()
+    let event = app.buttons["calendar.event.699"]
+    guard event.waitForExistence(timeout: 5) else { return XCTFail("Missing continuing timed event") }
+    capture(app, name: "계속되는 시간 지정 일정")
+    XCTAssertTrue(event.label.contains(start.formatted(.dateTime.month().day())), event.label)
+    event.tap()
+    XCTAssertTrue(app.navigationBars["시간 지정 여행"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(cell.isSelected)
   }
 
   func testCalendarKeepsOnePanelAcrossDateTapsAndDrag() {
@@ -66,6 +101,41 @@ final class CalendarUITests: XCTestCase {
     let app = openCalendar()
     app.buttons["calendar.create"].tap()
     assertCreateForm(in: app)
+  }
+
+  func testAccessibilityCalendarKeepsTheMonthGridCompactAndDatesSelectable() {
+    let app = launch(scenario: "calendarUX", extraArguments: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+    ])
+    let tab = app.tabBars.buttons["일정"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 10))
+    tab.tap()
+    let dates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.day.cell."))
+    let first = dates.firstMatch
+    guard first.waitForExistence(timeout: 5) else { return XCTFail("Expected accessible dates") }
+    capture(app, name: "접근성 큰 글자 월간 그리드")
+    XCTAssertLessThanOrEqual(first.frame.height, 81, "Tall cells push the last week under navigation")
+    XCTAssertGreaterThanOrEqual(first.frame.height, 44)
+    let dateWithEvent = dates.allElementsBoundByIndex.first { ($0.value as? String)?.contains("일정 1개") == true }
+    guard let dateWithEvent else { return XCTFail("The grid must announce the number of events") }
+    dateWithEvent.tap()
+    XCTAssertTrue(app.buttons["calendar.event.700"].waitForExistence(timeout: 5))
+  }
+
+  func testBlankTitleShowsSpecificCorrectionAndCanBeSavedAfterTyping() {
+    let app = openCalendar(scenario: "calendarUX")
+    app.buttons["calendar.create"].tap()
+    let save = app.buttons["calendar.save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 5))
+    save.tap()
+    let hint = app.staticTexts["일정 제목을 입력해 주세요."]
+    guard hint.waitForExistence(timeout: 5) else { return XCTFail("Missing specific title correction") }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    capture(app, name: "제목 누락과 입력 위치")
+    app.textFields["calendar.title"].typeText("Corrected picnic")
+    XCTAssertTrue(hint.waitForNonExistence(timeout: 5))
+    save.tap()
+    XCTAssertTrue(app.buttons["calendar.event.701"].waitForExistence(timeout: 5))
   }
 
   func testCalendarSwipesBetweenMonthsAndReturnsToToday() {
@@ -100,8 +170,174 @@ final class CalendarUITests: XCTestCase {
     assertCreateForm(in: app)
   }
 
-  private func openCalendar() -> XCUIApplication {
-    let app = launch(scenario: "success")
+  func testClosingEditedCalendarFormCanKeepOrDiscardDraft() {
+    let app = openCalendar()
+    app.buttons["calendar.create"].tap()
+    let title = app.textFields["calendar.title"]
+    guard title.waitForExistence(timeout: 5) else { return XCTFail("Missing event title") }
+    title.tap()
+    title.typeText("Unfinished picnic")
+    let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.073))
+    top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 370)))
+    XCTAssertEqual(title.value as? String, "Unfinished picnic")
+    app.buttons["닫기"].tap()
+
+    let keepEditing = app.buttons["계속 작성"]
+    guard keepEditing.waitForExistence(timeout: 5) else {
+      return XCTFail("Closing an edited event discarded the draft without asking")
+    }
+    capture(app, name: "일정 초안 닫기 확인")
+    keepEditing.tap()
+    XCTAssertEqual(title.value as? String, "Unfinished picnic")
+    app.buttons["닫기"].tap()
+    app.buttons["변경사항 버리기"].tap()
+    XCTAssertTrue(app.staticTexts["calendar.month"].waitForExistence(timeout: 5))
+    XCTAssertFalse(title.exists)
+  }
+
+  func testCalendarDeleteOffersExplicitCancelAndRemovesOnlyAfterConfirmation() {
+    let app = launch(scenario: "calendarUX")
+    app.buttons["relationship.upcomingEvent"].tap()
+    let event = app.buttons["calendar.event.700"]
+    guard event.waitForExistence(timeout: 5) else { return XCTFail("Missing upcoming event") }
+    event.tap()
+    let delete = app.buttons["일정 삭제"]
+    guard delete.waitForExistence(timeout: 5) else { return XCTFail("Missing delete action") }
+    delete.tap()
+
+    let cancel = app.buttons["취소"]
+    guard cancel.waitForExistence(timeout: 5) else {
+      return XCTFail("Calendar delete confirmation has no explicit cancel action")
+    }
+    capture(app, name: "일정 삭제와 취소")
+    cancel.tap()
+    XCTAssertTrue(delete.isHittable)
+    delete.tap()
+    app.buttons["삭제"].tap()
+    XCTAssertTrue(app.buttons["calendar.empty.add"].waitForExistence(timeout: 5))
+    XCTAssertFalse(event.exists)
+  }
+
+  func testLargeCalendarEditorShowsSaveProgressAndRecoveryWithoutScrolling() {
+    let app = launch(scenario: "calendarLostSaveResponse", extraArguments: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+    ])
+    app.tabBars.buttons["일정"].tap()
+    app.buttons["calendar.create"].tap()
+    saveEvent(named: "Accessible picnic", in: app)
+    let progress = app.staticTexts["일정을 저장하는 중이에요"]
+    if progress.waitForExistence(timeout: 3) {
+      XCTAssertTrue(app.frame.contains(progress.frame), "Saving must be visible without scrolling")
+    } else {
+      XCTFail("Saving must be visible without scrolling")
+    }
+    XCTAssertFalse(app.buttons["calendar.save"].isEnabled)
+    let check = app.buttons["다시 보내지 않고 일정 확인"]
+    guard check.waitForExistence(timeout: 10) else { return XCTFail("Missing recovery action") }
+    XCTAssertTrue(check.isHittable, "The only available recovery action must be visible")
+    capture(app, name: "큰 글자 일정 저장 결과 복구")
+    check.tap()
+    app.alerts.buttons["초안 닫고 확인"].tap()
+    XCTAssertTrue(app.buttons["calendar.event.701"].waitForExistence(timeout: 5))
+  }
+
+  func testLostSaveResponseLetsUserCheckCalendarWithoutResending() {
+    let app = openCalendar(scenario: "calendarLostSaveResponse")
+    app.buttons["다음 달"].tap()
+    let dates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.day.cell.")).allElementsBoundByIndex
+    guard dates.count > 14 else { return XCTFail("Missing next month dates") }
+    let day = app.buttons[dates[14].identifier]
+    day.tap()
+    app.buttons["calendar.empty.add"].tap()
+    saveEvent(named: "Lost response picnic", in: app)
+    let save = app.buttons["calendar.save"]
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertFalse(app.buttons["닫기"].isEnabled)
+    XCTAssertTrue(app.staticTexts["일정을 저장하는 중이에요"].exists)
+    let check = app.buttons["다시 보내지 않고 일정 확인"]
+    guard check.waitForExistence(timeout: 10) else { return XCTFail("No way to check the calendar without resending") }
+    XCTAssertEqual(app.textFields["calendar.title"].value as? String, "Lost response picnic")
+    XCTAssertFalse(save.isEnabled)
+    check.tap()
+    app.alerts.buttons["초안 유지"].tap()
+    XCTAssertTrue(check.exists)
+    XCTAssertFalse(save.isEnabled)
+    check.tap()
+    app.alerts.buttons["초안 닫고 확인"].tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["calendar.event.701"].waitForExistence(timeout: 5))
+    XCTAssertTrue(day.isSelected)
+    XCTAssertEqual(day.value as? String, "일정 1개")
+  }
+
+  func testCreatingTwoEventsInNextMonthKeepsThemOnTheSelectedDay() {
+    let app = openCalendar(scenario: "calendarUX")
+    let month = app.staticTexts["calendar.month"]
+    let originalMonth = month.label
+    app.buttons["다음 달"].tap()
+    XCTAssertNotEqual(month.label, originalMonth)
+    // The only seeded event is always tomorrow, so a date late in the next month is empty.
+    let dates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.day.cell.")).allElementsBoundByIndex
+    guard dates.count > 14 else { return XCTFail("Missing days in next month") }
+    let selectedDate = app.buttons[dates[14].identifier]
+    selectedDate.tap()
+    let add = app.buttons["calendar.empty.add"]
+    guard add.waitForExistence(timeout: 5) else { return XCTFail("Expected empty date") }
+    add.tap()
+    saveEvent(named: "Morning coffee", in: app)
+    XCTAssertTrue(app.buttons["calendar.event.701"].waitForExistence(timeout: 5))
+    app.buttons["calendar.create"].tap()
+    saveEvent(named: "Evening walk", in: app)
+    XCTAssertTrue(app.buttons["calendar.event.702"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["calendar.event.701"].isHittable)
+    XCTAssertTrue(selectedDate.isSelected)
+    XCTAssertEqual(selectedDate.value as? String, "일정 2개")
+  }
+
+  private func saveEvent(named name: String, in app: XCUIApplication) {
+    let input = app.textFields["calendar.title"]
+    guard input.waitForExistence(timeout: 5) else { return XCTFail("Missing the event editor") }
+    input.tap()
+    input.typeText(name)
+    app.buttons["calendar.save"].tap()
+  }
+
+  func testSingleDayAllDayEventCanBeSavedAsTimed() {
+    let app = openCalendar(scenario: "calendarUX")
+    app.buttons["calendar.create"].tap()
+    let allDay = app.switches["종일"]
+    guard allDay.waitForExistence(timeout: 5) else { return XCTFail("Missing all-day switch") }
+    let switchControl = allDay.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5))
+    switchControl.tap()
+    XCTAssertEqual(allDay.value as? String, "1")
+    saveEvent(named: "One day event", in: app)
+    let event = app.buttons["calendar.event.701"]
+    guard event.waitForExistence(timeout: 5) else { return XCTFail("All-day event was not saved") }
+    XCTAssertTrue(event.label.contains("종일"))
+    event.tap()
+    app.buttons["calendar.event.edit"].tap()
+    XCTAssertTrue(allDay.waitForExistence(timeout: 5))
+    switchControl.tap()
+    XCTAssertEqual(allDay.value as? String, "0")
+    let save = app.buttons["calendar.save"]
+    save.tap()
+    guard save.waitForNonExistence(timeout: 5) else {
+      return XCTFail("Converting a single-day all-day event produced invalid equal times")
+    }
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(event.waitForExistence(timeout: 5))
+    XCTAssertFalse(event.label.contains("종일"))
+  }
+
+  private func capture(_ app: XCUIApplication, name: String) {
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = name
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+  }
+
+  private func openCalendar(scenario: String = "success") -> XCUIApplication {
+    let app = launch(scenario: scenario)
     let tab = app.tabBars.buttons["일정"]
     XCTAssertTrue(tab.waitForExistence(timeout: 10))
     tab.tap()
@@ -109,9 +345,9 @@ final class CalendarUITests: XCTestCase {
     return app
   }
 
-  private func launch(scenario: String) -> XCUIApplication {
+  private func launch(scenario: String, extraArguments: [String] = []) -> XCUIApplication {
     let app = XCUIApplication()
-    app.launchArguments += ["--login-options-ui-test-scenario", scenario]
+    app.launchArguments += ["--login-options-ui-test-scenario", scenario] + extraArguments
     app.launch()
     let participant = app.descendants(matching: .any)["loginOptions.participant.1"]
     XCTAssertTrue(participant.waitForExistence(timeout: 10))

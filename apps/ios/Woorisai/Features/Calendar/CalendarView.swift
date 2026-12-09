@@ -30,6 +30,7 @@ struct CalendarView: View {
   @State private var creating = false
   @State private var deleting: CalendarEvent?
   @State private var monthDirection: CGFloat = 1
+  @State private var dayRowsHeight: CGFloat?
 
   var body: some View {
     NavigationStack {
@@ -65,15 +66,6 @@ struct CalendarView: View {
     }
     .sheet(item: $editor) { event in
       CalendarEditor(model: model, event: event, participant: participant)
-    }
-    .confirmationDialog("일정을 삭제할까요?", isPresented: Binding(
-      get: { deleting != nil }, set: { if !$0 { deleting = nil } }
-    ), titleVisibility: .visible) {
-      Button("삭제", role: .destructive) {
-        if let deleting { model.delete(deleting, as: participant.slot) }
-        deleting = nil
-      }
-      Button("취소", role: .cancel) {}
     }
     .onChange(of: model.externalSelectionRevision) { _, _ in detailID = nil }
     .onChange(of: model.events.map(\.id)) { _, ids in
@@ -119,14 +111,13 @@ struct CalendarView: View {
         emptyDayCard
       } else if expanded {
         ScrollView {
-          VStack(spacing: 0) {
-            ForEach(events) { event in
-              eventRow(event)
-              if event.id != events.last?.id { Divider() }
+          dayEventRows(events)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+              dayRowsHeight = height
             }
-          }
         }
-        .frame(maxHeight: maximumListHeight)
+        .frame(height: min(dayRowsHeight ?? maximumListHeight, maximumListHeight))
+        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
       } else if let first = events.first {
         eventRow(first)
       }
@@ -137,6 +128,15 @@ struct CalendarView: View {
     .frame(maxWidth: .infinity, alignment: .center)
     .background(WoorisaiColor.Bg.layerDefault)
     .overlay(alignment: .top) { Divider().accessibilityHidden(true) }
+  }
+
+  private func dayEventRows(_ events: [CalendarEvent]) -> some View {
+    VStack(spacing: 0) {
+      ForEach(events) { event in
+        eventRow(event)
+        if event.id != events.last?.id { Divider() }
+      }
+    }
   }
 
   private func disclosure(eventCount: Int, expanded: Bool) -> some View {
@@ -234,6 +234,14 @@ struct CalendarView: View {
       }
       .navigationTitle(event.title)
       .accessibilityIdentifier("calendar.event.detail")
+      .alert("일정을 삭제할까요?", isPresented: Binding(
+        get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+      ), presenting: deleting) { target in
+        Button("취소", role: .cancel) {}
+        Button("삭제", role: .destructive) { model.delete(target, as: participant.slot) }
+      } message: { target in
+        Text("‘\(target.title)’ 일정이 두 사람의 캘린더에서 사라져요.")
+      }
       .toolbar {
         if event.canEdit(as: participant.slot) {
           ToolbarItem(placement: .topBarTrailing) {
@@ -250,7 +258,9 @@ struct CalendarView: View {
 
   private func eventTime(_ event: CalendarEvent) -> String {
     if event.allDay { return "종일" }
-    if event.startAt < model.selectedDay { return "전날부터" }
+    if event.startAt < model.selectedDay {
+      return "\(event.startAt.formatted(.dateTime.month().day()))부터"
+    }
     return event.startAt.formatted(date: .omitted, time: .shortened)
   }
 
@@ -262,7 +272,8 @@ struct CalendarView: View {
   private func monthRowHeight(in height: CGFloat) -> CGFloat {
     let weeks = max(1, (model.leadingEmptyDays + model.days.count + 6) / 7)
     let reserved: CGFloat = model.dayPanel == .hidden ? 108 : 244
-    return max(44, min(112, (height - reserved) / CGFloat(weeks)))
+    let maximum: CGFloat = dynamicTypeSize.isAccessibilitySize ? 80 : 112
+    return max(44, min(maximum, (height - reserved) / CGFloat(weeks)))
   }
 
   private func monthCard(rowHeight: CGFloat) -> some View {
@@ -282,6 +293,9 @@ struct CalendarView: View {
       .padding(.leading, WoorisaiSpacing.small)
       ZStack(alignment: .top) {
         monthGrid(rowHeight: rowHeight)
+          // Seven fixed-width columns still need a gap between neighboring numerals.
+          // The selected day's panel and detail keep the full Dynamic Type size.
+          .dynamicTypeSize(...DynamicTypeSize.accessibility1)
           .id(model.displayedMonth)
           .transition(reduceMotion ? .identity : .asymmetric(
             insertion: .offset(x: 56 * monthDirection).combined(with: .opacity),
@@ -409,69 +423,134 @@ struct CalendarView: View {
 }
 
 private struct CalendarEditor: View {
+  private struct Fields: Equatable {
+    var title: String
+    var startAt: Date
+    var endAt: Date
+    var allDay: Bool
+    var note: String
+    var kind: CalendarEventKind
+  }
+
   @Environment(\.dismiss) private var dismiss
   let model: CalendarModel
   let event: CalendarEvent?
   let participant: AuthenticatedParticipant
-  @State private var title: String
-  @State private var startAt: Date
-  @State private var endAt: Date
-  @State private var allDay: Bool
-  @State private var note: String
-  @State private var kind: CalendarEventKind
+  @State private var originalFields: Fields
+  @State private var fields: Fields
+  @State private var showsMissingTitle = false
+  @State private var confirmsDiscard = false
+  @State private var confirmsCheckAfterUncertainSave = false
   @State private var error: String?
   @FocusState private var titleFocused: Bool
 
   init(model: CalendarModel, event: CalendarEvent?, participant: AuthenticatedParticipant) {
     self.model = model; self.event = event; self.participant = participant
-    _title = State(initialValue: event?.title ?? "")
     let start = event?.startAt ?? model.selectedDay.addingTimeInterval(12 * 3600)
-    _startAt = State(initialValue: start)
-    _endAt = State(initialValue: event.map {
-      CalendarEditorDates.displayedEnd($0.endAt, allDay: $0.allDay, calendar: .current)
-    } ?? start.addingTimeInterval(3600))
-    _allDay = State(initialValue: event?.allDay ?? false)
-    _note = State(initialValue: event?.note ?? "")
-    _kind = State(initialValue: event?.kind ?? .ours)
+    let initial = Fields(
+      title: event?.title ?? "", startAt: start,
+      endAt: event.map {
+        CalendarEditorDates.displayedEnd($0.endAt, allDay: $0.allDay, calendar: .current)
+      } ?? start.addingTimeInterval(3600),
+      allDay: event?.allDay ?? false, note: event?.note ?? "", kind: event?.kind ?? .ours
+    )
+    _fields = State(initialValue: initial)
+    _originalFields = State(initialValue: initial)
   }
+
+  private var isDirty: Bool { fields != originalFields }
 
   var body: some View {
     NavigationStack {
       Form {
-        TextField("제목", text: $title)
-          .focused($titleFocused)
-          .accessibilityIdentifier("calendar.title")
-        Picker("구분", selection: $kind) {
-          ForEach(CalendarEventKind.allCases, id: \.self) { value in
-            Text(value.label).tag(value)
+        Group {
+          TextField("제목", text: $fields.title)
+            .focused($titleFocused)
+            .accessibilityIdentifier("calendar.title")
+            .onChange(of: fields.title) { _, _ in
+              if !isTitleBlank { showsMissingTitle = false }
+            }
+          if showsMissingTitle {
+            Text("일정 제목을 입력해 주세요.")
+              .font(.footnote)
+              .foregroundStyle(WoorisaiColor.Fg.critical)
           }
+          Picker("구분", selection: $fields.kind) {
+            ForEach(CalendarEventKind.allCases, id: \.self) { value in
+              Text(value.label).tag(value)
+            }
+          }
+          Toggle("종일", isOn: $fields.allDay)
+            .onChange(of: fields.allDay) { _, isAllDay in
+              // A single all-day display date can become equal start/end instants in timed mode.
+              if !isAllDay, fields.endAt <= fields.startAt {
+                fields.endAt = CalendarEditorDates.endAfterStartChange(
+                  fields.startAt, previousEnd: fields.endAt, allDay: false, calendar: .current
+                )
+                error = nil
+              }
+            }
+          DatePicker("시작", selection: $fields.startAt, displayedComponents: fields.allDay ? [.date] : [.date, .hourAndMinute])
+            .onChange(of: fields.startAt) { _, newStart in
+              fields.endAt = CalendarEditorDates.endAfterStartChange(newStart, previousEnd: fields.endAt, allDay: fields.allDay, calendar: .current)
+            }
+          DatePicker("종료", selection: $fields.endAt, displayedComponents: fields.allDay ? [.date] : [.date, .hourAndMinute])
+          TextField("메모", text: $fields.note, axis: .vertical)
         }
-        Toggle("종일", isOn: $allDay)
-        DatePicker("시작", selection: $startAt, displayedComponents: allDay ? [.date] : [.date, .hourAndMinute])
-          .onChange(of: startAt) { _, newStart in
-            endAt = CalendarEditorDates.endAfterStartChange(newStart, previousEnd: endAt, allDay: allDay, calendar: .current)
+        .disabled(model.requiresNavigationProtection)
+        if !model.uncertainMutation, let error {
+          Text(error).foregroundStyle(.red)
+        }
+      }
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if model.isMutating || model.uncertainMutation {
+          VStack(alignment: .leading, spacing: WoorisaiSpacing.small) {
+            if model.isMutating {
+              ProgressView("일정을 저장하는 중이에요")
+            } else {
+              Text("저장 결과를 확인할 수 없어요.")
+              Button("다시 보내지 않고 일정 확인") { confirmsCheckAfterUncertainSave = true }
+            }
           }
-        DatePicker("종료", selection: $endAt, displayedComponents: allDay ? [.date] : [.date, .hourAndMinute])
-        TextField("메모", text: $note, axis: .vertical)
-        if let error { Text(error).foregroundStyle(.red) }
-        if model.uncertainMutation {
-          Text("저장 결과를 알 수 없어요. 초안을 유지하고 있어요.")
-          Button("재전송 없이 초안 정리") { model.abandonUncertainMutation() }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, WoorisaiSpacing.screenGutter)
+          .padding(.vertical, WoorisaiSpacing.small)
+          .background(WoorisaiColor.Bg.layerDefault)
+          .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
         }
       }
       .navigationTitle(event == nil ? "일정 추가" : "일정 수정")
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button("닫기") {
+            if isDirty { confirmsDiscard = true } else { dismiss() }
+          }
+          .disabled(model.requiresNavigationProtection)
+        }
         ToolbarItem(placement: .confirmationAction) {
           Button("저장") { save() }
             .accessibilityIdentifier("calendar.save")
             .disabled(model.isMutating || model.uncertainMutation)
         }
       }
-      .interactiveDismissDisabled(model.isMutating || model.uncertainMutation)
+      .interactiveDismissDisabled(isDirty || model.requiresNavigationProtection)
+      .alert("작성 중인 일정을 버릴까요?", isPresented: $confirmsDiscard) {
+        Button("계속 작성", role: .cancel) {}
+        Button("변경사항 버리기", role: .destructive) { dismiss() }
+      } message: {
+        Text("저장하지 않은 변경사항이 사라져요.")
+      }
+      .alert("초안을 닫고 캘린더를 확인할까요?", isPresented: $confirmsCheckAfterUncertainSave) {
+        Button("초안 유지", role: .cancel) {}
+        Button("초안 닫고 확인", role: .destructive) {
+          model.checkCalendarAfterUncertainSave()
+          dismiss()
+        }
+      } message: {
+        Text("초안은 사라지고 작성한 날짜의 일정을 다시 불러와요. 저장 요청을 다시 보내지 않아요.")
+      }
       .onChange(of: model.isMutating) { wasMutating, mutating in
         if wasMutating && !mutating && model.notice == nil {
-          model.setDayPanel(.expanded)
           dismiss()
         }
         if wasMutating && !mutating { error = model.notice }
@@ -479,11 +558,22 @@ private struct CalendarEditor: View {
     }
   }
 
+  private var isTitleBlank: Bool {
+    fields.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
   private func save() {
+    guard !isTitleBlank else {
+      error = nil
+      showsMissingTitle = true
+      titleFocused = true
+      return
+    }
     do {
-      let end = CalendarEditorDates.exclusiveEnd(endAt, allDay: allDay, calendar: .current)
-      let start = allDay ? Calendar.current.startOfDay(for: startAt) : startAt
-      let draft = try CalendarEventDraft(title: title, startAt: start, endAt: end, allDay: allDay, note: note.isEmpty ? nil : note, kind: kind)
+      let end = CalendarEditorDates.exclusiveEnd(fields.endAt, allDay: fields.allDay, calendar: .current)
+      let start = fields.allDay ? Calendar.current.startOfDay(for: fields.startAt) : fields.startAt
+      let draft = try CalendarEventDraft(title: fields.title, startAt: start, endAt: end, allDay: fields.allDay, note: fields.note.isEmpty ? nil : fields.note, kind: fields.kind)
+      titleFocused = false
       if let event { model.update(event, draft: draft, as: participant.slot) }
       else { model.create(draft) }
     } catch { self.error = "제목과 시작·종료 시각을 확인해 주세요." }

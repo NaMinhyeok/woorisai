@@ -187,32 +187,27 @@ struct DiaryDetailView: View {
 
   private var deletionDialogsContent: some View {
     commentEditorPresentedContent
-      .confirmationDialog(
+      .alert(
         "이 일기와 댓글을 모두 삭제할까요?",
-        isPresented: $confirmsEntryDeletion,
-        titleVisibility: .visible
+        isPresented: $confirmsEntryDeletion
       ) {
         Button("일기 삭제", role: .destructive) {
           model.deleteEntry(entryID: entryID)
         }
         Button("취소", role: .cancel) {}
       }
-      .confirmationDialog(
+      .alert(
         "이 댓글을 삭제할까요?",
         isPresented: Binding(
           get: { commentPendingDeletion != nil },
           set: { if !$0 { commentPendingDeletion = nil } }
         ),
-        titleVisibility: .visible
-      ) {
+        presenting: commentPendingDeletion
+      ) { comment in
         Button("댓글 삭제", role: .destructive) {
-          guard let commentPendingDeletion else { return }
-          model.deleteComment(entryID: entryID, commentID: commentPendingDeletion.id)
-          self.commentPendingDeletion = nil
+          model.deleteComment(entryID: entryID, commentID: comment.id)
         }
-        Button("취소", role: .cancel) {
-          commentPendingDeletion = nil
-        }
+        Button("취소", role: .cancel) {}
       }
   }
 
@@ -821,11 +816,11 @@ struct DiaryDetailView: View {
         }
       }
     }
-    .padding(.horizontal, WoorisaiSpacing.screenGutter)
-    .padding(.vertical, WoorisaiSpacing.small)
-    .woorisaiKeyboardActionBarSurface()
+    .woorisaiConversationComposerSurface(isInvalid: commentBudget.isExceeded)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("diary.comment.composer")
+    .padding(.horizontal, WoorisaiSpacing.screenGutter)
+    .padding(.vertical, WoorisaiSpacing.xSmall)
   }
 
   private var commentCountLabel: some View {
@@ -847,16 +842,6 @@ struct DiaryDetailView: View {
       .tint(WoorisaiColor.Fg.brand)
       .padding(.horizontal, WoorisaiSpacing.medium)
       .frame(minHeight: WoorisaiControlMetric.minimumTapTarget)
-      .background(WoorisaiColor.Bg.layerFill)
-      .clipShape(RoundedRectangle(cornerRadius: WoorisaiRadius.small, style: .continuous))
-      .overlay {
-        RoundedRectangle(cornerRadius: WoorisaiRadius.small, style: .continuous)
-          .stroke(
-            commentBudget.isExceeded
-              ? WoorisaiColor.Stroke.critical : WoorisaiColor.Stroke.neutralWeak,
-            lineWidth: 1
-          )
-      }
       .accessibilityIdentifier("diary.comment.input")
       .accessibilityHint(commentBudget.accessibilityDescription)
       .disabled(isInlineDraftEditingLocked)

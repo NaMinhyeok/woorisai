@@ -131,10 +131,9 @@ struct DiaryCommentEditor: View {
             )
         }
       }
-      .confirmationDialog(
+      .alert(
         "수정 중인 내용을 버릴까요?",
-        isPresented: $confirmsDiscard,
-        titleVisibility: .visible
+        isPresented: $confirmsDiscard
       ) {
         Button("수정 내용 버리기", role: .destructive) {
           isFocused = false
@@ -336,6 +335,9 @@ struct DiaryEntryComposer: View {
             }
 
             contentCard
+            if hasDraftChanges {
+              draftHelp
+            }
 
             if !retainedAttachments.isEmpty {
               retainedMediaCard
@@ -371,10 +373,9 @@ struct DiaryEntryComposer: View {
             .tint(WoorisaiColor.Fg.brand)
         }
       }
-      .confirmationDialog(
+      .alert(
         "작성 중인 내용을 어떻게 할까요?",
-        isPresented: $confirmsDraftExit,
-        titleVisibility: .visible
+        isPresented: $confirmsDraftExit
       ) {
         if canKeepDraft {
           Button("초안으로 두고 닫기") {
@@ -574,14 +575,6 @@ struct DiaryEntryComposer: View {
           onAbandonInconclusive: onAbandonInconclusive
         )
       }
-      if hasDraftChanges {
-        Label(
-          canKeepDraft ? "이 기기에서 로그인한 동안 초안을 기억해요." : "닫기 전에 수정 내용을 저장하거나 버려 주세요.",
-          systemImage: "pencil.line"
-        )
-        .font(.caption)
-        .foregroundStyle(WoorisaiColor.Fg.neutralMuted)
-      }
       PrimaryHeartButton(
         submitTitle,
         isEnabled: canSubmit,
@@ -592,7 +585,18 @@ struct DiaryEntryComposer: View {
     }
     .padding(.horizontal, WoorisaiSpacing.screenGutter)
     .padding(.vertical, WoorisaiSpacing.small)
-    .woorisaiKeyboardActionBarSurface()
+    .woorisaiFixedActionBarSurface()
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("diary.entry.footer")
+  }
+
+  private var draftHelp: some View {
+    Label(
+      canKeepDraft ? "이 기기에서 로그인한 동안 초안을 기억해요." : "닫기 전에 수정 내용을 저장하거나 버려 주세요.",
+      systemImage: "pencil.line"
+    )
+    .font(.caption)
+    .foregroundStyle(WoorisaiColor.Fg.neutralMuted)
   }
 
   private var canSubmit: Bool {

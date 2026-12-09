@@ -301,6 +301,26 @@ final class WoorisaiLaunchTests: XCTestCase {
     XCTAssertGreaterThan(submit.frame.minY, cancel.frame.maxY)
   }
 
+  func testSettingsSessionActionsOfferExplicitCancel() {
+    let app = launch(scenario: "relationship")
+    enterPIN("0123", participantSlot: 1, in: app)
+    app.tabBars.buttons["설정"].tap()
+    let lock = element("settings.lock", in: app)
+    scrollToHittable(lock, in: app)
+    lock.tap()
+    let keepUsing = app.alerts.buttons["계속 사용하기"]
+    guard keepUsing.waitForExistence(timeout: 5) else { return XCTFail("App lock needs an explicit cancel") }
+    keepUsing.tap()
+
+    let forget = element("settings.forget", in: app)
+    scrollToHittable(forget, in: app)
+    forget.tap()
+    let cancel = app.alerts.buttons["취소"]
+    guard cancel.waitForExistence(timeout: 5) else { return XCTFail("Forgetting login needs an explicit cancel") }
+    cancel.tap()
+    XCTAssertTrue(element("settings.currentParticipant", in: app).exists)
+  }
+
   func testAuthenticatedRelationshipShowsScoresHistoryThreadAndLocksFromSettings() {
     let app = launch(scenario: "relationship")
     enterPIN("0123", participantSlot: 1, in: app)
@@ -578,6 +598,57 @@ final class WoorisaiLaunchTests: XCTestCase {
     XCTAssertTrue(element("diary.retry", in: app).exists)
     XCTAssertTrue(element("diary.createEntry.open", in: app).exists)
     XCTAssertFalse(element("diary.signOut", in: app).exists)
+  }
+
+  func testThreadAttachmentExitCanContinueOrDiscardOnlyPhoto() {
+    let app = XCUIApplication()
+    app.launchArguments = [Self.scenarioArgument, "relationship", "--ui-test-thread-attachment"]
+    app.launch()
+    enterPIN("0123", participantSlot: 1, in: app)
+    let history = element("relationship.history.101", in: app)
+    XCTAssertTrue(history.waitForExistence(timeout: 5))
+    history.tap()
+    let back = element("relationship.thread.requestBack", in: app)
+    guard back.waitForExistence(timeout: 5) else { return XCTFail("Missing attachment-protected back action") }
+    let comment = element("relationship.thread.commentInput", in: app)
+    comment.tap()
+    comment.typeText("Draft text")
+    back.tap()
+    let keep = app.alerts.buttons["계속 작성하기"]
+    guard keep.waitForExistence(timeout: 5) else { return XCTFail("Missing explicit action to keep the attachment draft") }
+    keep.tap()
+    XCTAssertTrue(back.exists)
+    XCTAssertEqual(comment.value as? String, "Draft text")
+    back.tap()
+    app.alerts.buttons["첨부 지우고 나가기"].tap()
+    XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
+    history.tap()
+    XCTAssertTrue(comment.waitForExistence(timeout: 5))
+    XCTAssertEqual(comment.value as? String, "Draft text")
+    XCTAssertFalse(back.exists)
+  }
+
+  func testScoreDraftCanBeKeptOrDiscardedExplicitly() {
+    let app = launch(scenario: "relationship")
+    enterPIN("0123", participantSlot: 1, in: app)
+    openRelationshipScoreComposer(in: app)
+    let reason = element("relationship.reason", in: app)
+    scrollToHittable(reason, in: app)
+    reason.tap()
+    reason.typeText("Synthetic score draft")
+    let cancel = app.buttons["취소"]
+    cancel.tap()
+    let keep = app.alerts.buttons["계속 작성하기"]
+    guard keep.waitForExistence(timeout: 5) else { return XCTFail("Draft confirmation needs an explicit keep action") }
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = "마음 초안 계속 작성 또는 폐기"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    keep.tap()
+    XCTAssertEqual(reason.value as? String, "Synthetic score draft")
+    cancel.tap()
+    app.alerts.buttons["초안 지우기"].tap()
+    XCTAssertTrue(reason.waitForNonExistence(timeout: 5))
   }
 
   func testLongScoreReasonRemainsExpandedWhenKeyboardAppears() {
@@ -944,6 +1015,177 @@ final class WoorisaiLaunchTests: XCTestCase {
     submit.tap()
     XCTAssertTrue(element("diary.entry.901", in: app).waitForExistence(timeout: 10))
     XCTAssertFalse(element("diary.empty", in: app).exists)
+  }
+
+  func testRelationshipComposerGroupsActionsAndWorksWithKeyboard() {
+    let app = launch(scenario: "relationship")
+    enterPIN("0123", participantSlot: 1, in: app)
+    let history = element("relationship.history.101", in: app)
+    XCTAssertTrue(history.waitForExistence(timeout: 5))
+    history.tap()
+    let input = element("relationship.thread.commentInput", in: app)
+    let send = element("relationship.thread.createComment", in: app)
+    let attachment = element("relationship.thread.media.attach", in: app)
+    let tabs = app.tabBars.firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
+    XCTAssertTrue(tabs.buttons["일기"].isHittable)
+    XCTAssertGreaterThanOrEqual(app.frame.maxX - send.frame.maxX, 24)
+    XCTAssertLessThan(attachment.frame.midX, input.frame.midX)
+    XCTAssertLessThan(input.frame.midX, send.frame.midX)
+    input.tap()
+    input.typeText("Bottom bar reply")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY)
+    XCTAssertTrue(send.isHittable)
+    keepComposerScreenshot(app, name: "점수 대화 키보드")
+    send.tap()
+    XCTAssertTrue(app.staticTexts["Bottom bar reply"].waitForExistence(timeout: 8))
+  }
+
+  func testDiaryAttachmentMetadataCanScrollAboveSubmitBar() {
+    let app = launch(scenario: "mediaRich")
+    enterPIN("0123", participantSlot: 1, in: app)
+    openDiaryTab(in: app)
+    element("diary.createEntry.open", in: app).tap()
+    let content = element("diary.entry.content", in: app)
+    XCTAssertTrue(content.waitForExistence(timeout: 5))
+    content.tap()
+    content.typeText("Synthetic diary")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(element("diary.entry.submit", in: app).isHittable)
+    keepComposerScreenshot(app, name: "일기 편집 키보드")
+    dismissKeyboard(in: app)
+    app.swipeUp()
+    let name = app.staticTexts["landscape-selected.jpg"]
+    let status = app.staticTexts["첨부 준비 완료"]
+    let submit = element("diary.entry.submit", in: app)
+    XCTAssertTrue(name.waitForExistence(timeout: 5))
+    XCTAssertTrue(status.exists)
+    XCTAssertLessThan(status.frame.maxY, submit.frame.minY)
+    XCTAssertTrue(name.isHittable)
+    XCTAssertTrue(submit.isHittable)
+  }
+
+  func testLargeDiaryEditorKeepsDraftHelpOutOfTheFixedFooter() {
+    let app = launch(scenario: "adaptiveContent")
+    enterPIN("0123", participantSlot: 1, in: app)
+    openDiaryTab(in: app)
+    let create = element("diary.createEntry.open", in: app)
+    scrollToHittable(create, in: app)
+    create.tap()
+    let content = element("diary.entry.content", in: app)
+    scrollToHittable(content, in: app)
+    content.tap()
+    content.typeText("Draft")
+    dismissKeyboard(in: app)
+    let note = app.staticTexts["이 기기에서 로그인한 동안 초안을 기억해요."]
+    let submit = element("diary.entry.submit", in: app)
+    guard note.waitForExistence(timeout: 5) else { return XCTFail("Missing draft preservation help") }
+    let footer = element("diary.entry.footer", in: app)
+    XCTAssertTrue(footer.exists)
+    XCTAssertFalse(footer.staticTexts["이 기기에서 로그인한 동안 초안을 기억해요."].exists)
+    XCTAssertTrue(submit.isHittable)
+  }
+
+  private func keepComposerScreenshot(_ app: XCUIApplication, name: String) {
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = name
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+  }
+
+  func testDiaryExitWithAttachmentOffersContinueKeepAndDiscard() {
+    let app = launch(scenario: "mediaRich")
+    enterPIN("0123", participantSlot: 1, in: app)
+    openDiaryTab(in: app)
+    let create = element("diary.createEntry.open", in: app)
+    create.tap()
+    let content = element("diary.entry.content", in: app)
+    guard content.waitForExistence(timeout: 5) else { return XCTFail("Missing diary editor") }
+    content.tap()
+    content.typeText("Synthetic draft")
+    let photo = app.staticTexts["landscape-selected.jpg"]
+    XCTAssertTrue(photo.exists)
+    let cancel = app.buttons["취소"]
+    cancel.tap()
+    let keepEditing = app.alerts.buttons["계속 작성하기"]
+    guard keepEditing.waitForExistence(timeout: 5) else { return XCTFail("Missing explicit continue option") }
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "첨부 일기 초안 종료 선택"
+    shot.lifetime = .keepAlways
+    add(shot)
+    keepEditing.tap()
+    XCTAssertEqual(content.value as? String, "Synthetic draft")
+    XCTAssertTrue(photo.exists)
+
+    cancel.tap()
+    app.alerts.buttons["초안으로 두고 닫기"].tap()
+    XCTAssertTrue(content.waitForNonExistence(timeout: 5))
+    create.tap()
+    XCTAssertTrue(content.waitForExistence(timeout: 5))
+    XCTAssertEqual(content.value as? String, "Synthetic draft")
+    XCTAssertTrue(photo.exists)
+
+    cancel.tap()
+    app.alerts.buttons["내용 버리기"].tap()
+    XCTAssertTrue(content.waitForNonExistence(timeout: 5))
+    create.tap()
+    XCTAssertTrue(content.waitForExistence(timeout: 5))
+    XCTAssertNotEqual(content.value as? String, "Synthetic draft")
+    XCTAssertFalse(photo.exists)
+  }
+
+  func testDiaryCommentEditOffersContinueAndDiscardWithoutChangingOriginal() {
+    let app = launch(scenario: "diaryCRUD")
+    enterPIN("0123", participantSlot: 1, in: app)
+    openDiaryTab(in: app)
+    openDiaryDetail(entryID: 501, in: app)
+    let menu = element("diary.comment.602.menu", in: app)
+    scrollToHittable(menu, in: app, maximumSwipes: 20)
+    menu.tap()
+    app.buttons["수정"].tap()
+    let input = element("diary.comment.edit.input", in: app)
+    guard input.waitForExistence(timeout: 5) else { return XCTFail("Missing comment editor") }
+    let original = input.value as? String
+    XCTAssertNotNil(original)
+    input.typeText(" draft change")
+    app.buttons["취소"].tap()
+    let keep = app.alerts.buttons["계속 수정하기"]
+    guard keep.waitForExistence(timeout: 5) else { return XCTFail("Missing explicit continue action") }
+    keepComposerScreenshot(app, name: "일기 댓글 수정 유지 또는 버리기")
+    keep.tap()
+    XCTAssertTrue((input.value as? String)?.contains("draft change") == true)
+    app.buttons["취소"].tap()
+    app.alerts.buttons["수정 내용 버리기"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+    menu.tap()
+    app.buttons["수정"].tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
+    XCTAssertEqual(input.value as? String, original)
+  }
+
+  func testDiaryDeletionAlertsOfferExplicitCancel() {
+    let app = launch(scenario: "diaryCRUD")
+    enterPIN("0123", participantSlot: 1, in: app)
+    openDiaryTab(in: app)
+    openDiaryDetail(entryID: 501, in: app)
+
+    let commentMenu = element("diary.comment.602.menu", in: app)
+    scrollToHittable(commentMenu, in: app, maximumSwipes: 20)
+    commentMenu.tap()
+    app.buttons["삭제"].tap()
+    let cancel = app.alerts.buttons["취소"]
+    guard cancel.waitForExistence(timeout: 5) else { return XCTFail("Comment deletion needs an explicit cancel") }
+    cancel.tap()
+    XCTAssertTrue(commentMenu.exists)
+
+    scrollToTop(in: app)
+    let entryDelete = element("diary.entry.delete", in: app)
+    scrollToHittable(entryDelete, in: app, maximumSwipes: 20, direction: .down)
+    entryDelete.tap()
+    guard cancel.waitForExistence(timeout: 5) else { return XCTFail("Entry deletion needs an explicit cancel") }
+    cancel.tap()
+    XCTAssertTrue(element("diary.detail.loaded", in: app).exists)
   }
 
   func testDiaryCRUDUpdatesEntryCreatesEditsDeletesCommentAndDeletesEntry() {

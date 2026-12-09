@@ -162,6 +162,26 @@ extension View {
         }
     }
   }
+
+  /// A fixed content boundary, not a floating card over scrolling text.
+  func woorisaiFixedActionBarSurface() -> some View {
+    background(WoorisaiColor.Bg.layerDefault, ignoresSafeAreaEdges: .bottom)
+      .overlay(alignment: .top) {
+        Divider().accessibilityHidden(true)
+      }
+  }
+
+  /// One inset surface for writing, attachments and send; it follows the keyboard safe area.
+  func woorisaiConversationComposerSurface(isInvalid: Bool) -> some View {
+    let shape = RoundedRectangle(cornerRadius: WoorisaiRadius.medium, style: .continuous)
+    return padding(.horizontal, WoorisaiSpacing.small)
+      .padding(.vertical, WoorisaiSpacing.xSmall)
+      .background(WoorisaiColor.Bg.layerDefault, in: shape)
+      .overlay {
+        shape.strokeBorder(isInvalid ? WoorisaiColor.Stroke.critical : WoorisaiColor.Stroke.neutralWeak, lineWidth: 1)
+          .allowsHitTesting(false)
+      }
+  }
 }
 
 /// The app-standard way to put the keyboard away.
