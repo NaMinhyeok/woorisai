@@ -160,6 +160,13 @@ struct WoorisaiAPISecurityTests {
   }
 
   @Test
+  func allAPIRequestsAllowColdStartsAndLimitTotalDuration() {
+    let configuration = WoorisaiAPITransportFactory.makeSessionConfiguration()
+    #expect(configuration.timeoutIntervalForRequest == 60)
+    #expect(configuration.timeoutIntervalForResource == 60)
+  }
+
+  @Test
   func transportDoesNotRetainCookiesCacheOrURLCredentials() {
     let configuration = WoorisaiAPITransportFactory.makeSessionConfiguration()
 

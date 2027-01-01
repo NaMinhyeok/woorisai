@@ -344,10 +344,11 @@ enum WoorisaiAPITransportFactory {
     configuration.urlCache = nil
     configuration.urlCredentialStorage = nil
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-    // API calls are small JSON exchanges (media bytes go through presigned URLs on their own
-    // session). Without this, a stalled connection pins spinner states — biometric unlock has no
-    // cancel — to the 60s system default.
-    configuration.timeoutIntervalForRequest = 15
+    // Allow a cold API start, but bound the entire exchange even if data trickles in.
+    // Presigned media transfers use separate sessions.
+    let timeout: TimeInterval = 60
+    configuration.timeoutIntervalForRequest = timeout
+    configuration.timeoutIntervalForResource = timeout
     return configuration
   }
 
