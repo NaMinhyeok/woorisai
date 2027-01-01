@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 @MainActor
@@ -1002,6 +1003,54 @@ final class WoorisaiLaunchTests: XCTestCase {
     XCTAssertLessThanOrEqual(write.frame.maxY, latest.frame.minY)
     XCTAssertLessThanOrEqual(heart.frame.maxY, latest.frame.minY)
     XCTAssertLessThanOrEqual(latest.frame.maxY, event.frame.minY)
+  }
+
+  func testDiaryWriteRenderedContrastInSystemAppearance() throws {
+    let app = launch(scenario: "diaryCRUD")
+    let scheme = element("loginOptions.colorScheme", in: app).label
+    XCTAssertEqual(scheme, XCUIDevice.shared.appearance == .dark ? "dark" : "light")
+    enterPIN("0123", participantSlot: 2, in: app)
+    XCTAssertTrue(element("relationship.latestDiary", in: app).waitForExistence(timeout: 10))
+    let write = element("relationship.createDiary", in: app)
+    XCTAssertTrue(write.isHittable)
+    XCTAssertGreaterThanOrEqual(write.frame.height, 44)
+    let capture = write.screenshot()
+    let evidence = XCTAttachment(screenshot: capture)
+    evidence.name = "DiaryWrite-\(scheme)"
+    evidence.lifetime = .keepAlways
+    add(evidence)
+    let ratio = try diaryWriteContrast(capture.image)
+    print("DiaryWrite-\(scheme) contrast: \(ratio)")
+    XCTAssertGreaterThanOrEqual(ratio, 4.5)
+  }
+
+  private func diaryWriteContrast(_ image: UIImage) throws -> Double {
+    let source = try XCTUnwrap(image.cgImage)
+    // 중앙 글자 영역만 사용해 둥근 모서리와 왼쪽 아이콘을 제외한다.
+    let bounds = CGRect(x: 0, y: 0, width: source.width, height: source.height)
+    let text = try XCTUnwrap(source.cropping(to: bounds.insetBy(
+      dx: bounds.width * 0.3, dy: bounds.height * 0.3
+    )))
+    let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try XCTUnwrap(CGContext(
+      data: nil, width: text.width, height: text.height, bitsPerComponent: 8,
+      bytesPerRow: text.width * 4, space: space,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    ))
+    context.draw(text, in: CGRect(x: 0, y: 0, width: text.width, height: text.height))
+    let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+    func linear(_ byte: UInt8) -> Double {
+      let value = Double(byte) / 255
+      return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    var luminance = [Double]()
+    for i in stride(from: 0, to: text.width * text.height * 4, by: 4) {
+      luminance.append(0.2126 * linear(pixels[i]) + 0.7152 * linear(pixels[i + 1])
+        + 0.0722 * linear(pixels[i + 2]))
+    }
+    // 면의 중앙값과 흰 글자 내부의 상위 1% 경계로 단일 픽셀 노이즈를 피한다.
+    luminance.sort()
+    return (luminance[luminance.count * 99 / 100] + 0.05) / (luminance[luminance.count / 2] + 0.05)
   }
 
   func testHomeOpensLatestDiaryDirectly() {
@@ -2208,8 +2257,13 @@ final class WoorisaiLaunchTests: XCTestCase {
         )
       }
 
+      XCTAssertTrue(close.isHittable, "Close unavailable on round trip \(roundTrip)", file: file, line: line)
       close.tap()
-      XCTAssertTrue(viewer.waitForNonExistence(timeout: 5), file: file, line: line)
+      XCTAssertTrue(
+        viewer.waitForNonExistence(timeout: 5),
+        "Round trip \(roundTrip): close remains=\(close.exists), player remains=\(player.exists)",
+        file: file, line: line
+      )
       XCTAssertTrue(inline.waitForExistence(timeout: 10), file: file, line: line)
       scrollToHittable(preview, in: app, maximumSwipes: 20)
     }

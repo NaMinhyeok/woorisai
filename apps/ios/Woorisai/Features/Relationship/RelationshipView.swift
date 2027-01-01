@@ -438,6 +438,8 @@ struct RelationshipView: View {
             .frame(maxWidth: .infinity, minHeight: WoorisaiControlMetric.minimumTapTarget)
         }
         .buttonStyle(.borderedProminent)
+        .tint(WoorisaiColor.Bg.brandSolid)
+        .foregroundStyle(WoorisaiColor.Fg.brandContrast)
         .disabled(!updates.canNavigate)
         .accessibilityIdentifier("relationship.createDiary")
 
