@@ -2149,13 +2149,13 @@ final class WoorisaiLaunchTests: XCTestCase {
         XCTAssertNotNil(completedValue, file: file, line: line)
 
         playPause.tap()
-        let didRestart = waitForPlaybackRestart(
+        let restartedValue = waitForPlaybackRestart(
           progress,
           from: completedValue ?? "",
           timeout: 3
         )
-        XCTAssertTrue(
-          didRestart,
+        XCTAssertNotNil(
+          restartedValue,
           "Replay must seek back near zero instead of remaining at the end "
             + "(completed: \(completedValue ?? "missing"), observed: "
             + "\(semanticPlaybackValue(of: progress) ?? "missing"))",
@@ -2163,12 +2163,10 @@ final class WoorisaiLaunchTests: XCTestCase {
           line: line
         )
         XCTAssertTrue(
-          waitForLabel(playPause, equalTo: "동영상 일시 정지"),
+          playPause.label == "동영상 일시 정지" || waitForLabel(playPause, equalTo: "동영상 일시 정지"),
           file: file,
           line: line
         )
-        let restartedValue = semanticPlaybackValue(of: progress)
-        XCTAssertNotNil(restartedValue, file: file, line: line)
         XCTAssertTrue(
           waitForPlaybackAdvanceNearBeginning(
             progress,
@@ -2293,24 +2291,22 @@ final class WoorisaiLaunchTests: XCTestCase {
     _ target: XCUIElement,
     from completedValue: String,
     timeout: TimeInterval
-  ) -> Bool {
+  ) -> String? {
     guard let completedSeconds = playbackSeconds(in: completedValue), completedSeconds > 0 else {
-      return false
+      return nil
     }
-    let expectation = XCTNSPredicateExpectation(
-      predicate: NSPredicate { object, _ in
-        guard let element = object as? XCUIElement,
-          element.exists,
-          let value = element.value as? String,
-          let seconds = self.playbackSeconds(in: value)
-        else {
-          return false
-        }
-        return seconds < completedSeconds / 2
-      },
-      object: target
-    )
-    return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    // Keep the first post-seek sample. Re-reading after waiting for the button label
+    // can cross the midpoint of this short clip on a busy simulator.
+    let deadline = ContinuousClock.now + .seconds(timeout)
+    repeat {
+      if let value = semanticPlaybackValue(of: target),
+        let seconds = playbackSeconds(in: value), seconds < completedSeconds / 2
+      {
+        return value
+      }
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+    } while ContinuousClock.now < deadline
+    return nil
   }
 
   private func playbackSeconds(in accessibilityValue: String) -> Double? {
