@@ -260,6 +260,8 @@ private struct AppRootView: View {
   @State private var selectedTab = AuthenticatedTab.relationship
   @State private var relationshipNavigationPath: [RelationshipDestination] = []
   @State private var diaryNavigationPath: [Int64] = []
+  @State private var creatingDiary = false
+  @State private var creatingEvent = false
   @State private var isEndingSession = false
   @State private var hasInjectedUnknownOutcomeNotification = false
   @State private var topLevelMediaSession: TopLevelMediaSessionCoordinator
@@ -329,6 +331,18 @@ private struct AppRootView: View {
           calendar: calendarModel,
           diary: diaryModel,
           canNavigate: !isProtectedMutationActive,
+          createDiary: {
+            guard !isProtectedMutationActive else { return }
+            diaryNavigationPath.removeAll()
+            selectedTab = .diary
+            creatingDiary = true
+          },
+          createEvent: {
+            guard !isProtectedMutationActive else { return }
+            calendarModel.prepareNewEventToday()
+            selectedTab = .calendar
+            creatingEvent = true
+          },
           openCalendar: { event in
             guard !isProtectedMutationActive else { return }
             if let event { calendarModel.openUpcoming(event) }
@@ -356,6 +370,7 @@ private struct AppRootView: View {
       DiaryView(
         model: diaryModel,
         navigationPath: $diaryNavigationPath,
+        isCreatingEntry: $creatingDiary,
         mediaService: mediaService,
         mediaUploader: mediaUploader,
         mediaSessionCoordinator: topLevelMediaSession,
@@ -369,7 +384,8 @@ private struct AppRootView: View {
 
       CalendarView(
         model: calendarModel,
-        participant: participant
+        participant: participant,
+        creating: $creatingEvent
       )
       .tabItem { Label("일정", systemImage: "calendar") }
       .tag(AuthenticatedTab.calendar)
@@ -461,7 +477,7 @@ private struct AppRootView: View {
   }
 
   private var isProtectedMutationActive: Bool {
-    isWriteInFlight
+    creatingDiary || creatingEvent || isWriteInFlight
       || relationshipModel.scoreOutcomeRequiresConfirmation
       || relationshipModel.commentOutcomeRequiresConfirmation
       || relationshipModel.hasProtectedManualRetryDraft
@@ -547,6 +563,8 @@ private struct AppRootView: View {
     notificationModel.discardPendingRefetchIntents()
     relationshipNavigationPath.removeAll()
     diaryNavigationPath.removeAll()
+    creatingDiary = false
+    creatingEvent = false
     selectedTab = .relationship
     if resetsLoginOptions { loginOptionsModel.reset() }
     relationshipModel.clear()
@@ -1196,6 +1214,7 @@ private struct UnavailableNotificationInstallationIDProvider:
     private var diaryEntry: DiaryEntry?
     private var diaryComments: [DiaryComment]
     private var diaryMutationAttemptCount = 0
+    private var diaryListAttemptCount = 0
     private var diaryEntryUpdateAttemptCount = 0
     private var diaryCommentUpdateAttemptCount = 0
     private var mediaDrafts: [UUID: MediaUploadDraft] = [:]
@@ -1367,9 +1386,14 @@ private struct UnavailableNotificationInstallationIDProvider:
     }
 
     func loadDiaryEntries(pageNumber: Int) async throws -> DiaryEntryPage {
+      let failRefresh = ProcessInfo.processInfo.arguments.contains("--fail-first-diary-refresh")
+      if failRefresh, pageNumber == 1 {
+        diaryListAttemptCount += 1
+        if diaryListAttemptCount == 2 { throw WoorisaiAPIError.transport }
+      }
       let baseEntry: DiaryEntry?
       switch scenario {
-      case .adaptiveContent:
+      case .adaptiveContent, .calendarUX:
         baseEntry = DebugDiaryFixtures.entry
       case .mediaRich:
         baseEntry = DebugDiaryFixtures.mediaEntry
@@ -1383,10 +1407,13 @@ private struct UnavailableNotificationInstallationIDProvider:
       default:
         throw InjectedUITestFailure()
       }
-      let entries =
+      var entries =
         baseEntry.map {
           [DebugDiaryFixtures.entry($0, currentSlot: authenticatedSlot)]
         } ?? []
+      if scenario == .calendarUX || (failRefresh && scenario == .emptyContent && diaryListAttemptCount > 2) {
+        entries.append(DebugDiaryFixtures.entry(DebugDiaryFixtures.walk, currentSlot: authenticatedSlot))
+      }
       return DiaryEntryPage(
         entries: pageNumber == 1 ? entries : [],
         pageNumber: pageNumber,
@@ -1424,6 +1451,9 @@ private struct UnavailableNotificationInstallationIDProvider:
     func loadDiaryEntry(id: Int64) async throws -> DiaryEntryDetail {
       let baseDetail: DiaryEntryDetail
       switch scenario {
+      case .calendarUX:
+        baseDetail = id == DebugDiaryFixtures.walk.id
+          ? DiaryEntryDetail(entry: DebugDiaryFixtures.walk, comments: []) : DebugDiaryFixtures.detail
       case .adaptiveContent:
         baseDetail = DebugDiaryFixtures.detail
       case .mediaRich:
@@ -2055,6 +2085,11 @@ private struct UnavailableNotificationInstallationIDProvider:
     static let partner = DiaryParticipant(
       slot: .two,
       displayName: DebugRelationshipFixtures.longNameOptions[1].displayName
+    )
+    static let walk = DiaryEntry(
+      id: 499, author: participant(slot: .two), content: "상대의 산책",
+      createdAt: DebugRelationshipFixtures.timestamp.addingTimeInterval(-3600),
+      updatedAt: nil, isMine: false, attachments: [], commentCount: 0
     )
     static let entry = DiaryEntry(
       id: 501,

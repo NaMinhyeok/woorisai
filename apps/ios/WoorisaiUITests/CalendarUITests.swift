@@ -2,6 +2,93 @@ import XCTest
 
 @MainActor
 final class CalendarUITests: XCTestCase {
+  func testLostEventResponseCanBeCheckedWithoutResubmitting() {
+    let app = launch(scenario: "calendarLostSaveResponse")
+    app.tabBars.buttons["일정"].tap()
+    app.buttons["calendar.create"].tap()
+    let field = app.textFields["calendar.title"]
+    field.tap()
+    field.typeText("Lost response")
+    let save = app.buttons["calendar.save"]
+    save.tap()
+    let check = app.buttons["calendar.inspect"]
+    guard check.waitForExistence(timeout: 10) else { return XCTFail("Missing read-only inspection") }
+    XCTAssertEqual(field.value as? String, "Lost response")
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertFalse(app.buttons["닫기"].isEnabled)
+    check.tap()
+    XCTAssertTrue(app.staticTexts["calendar.match"].waitForExistence(timeout: 6))
+    XCTAssertFalse(save.isEnabled)
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "EventRecovery"
+    shot.lifetime = .keepAlways
+    add(shot)
+    app.buttons["다시 보내지 않고 일정 확인"].tap()
+    app.alerts.buttons["초안 닫고 확인"].tap()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Lost response"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["calendar.event.702"].exists)
+  }
+
+  func testHomeRefreshKeepsEmptyUntilRetry() {
+    checkDiaryRefresh(empty: true)
+  }
+
+  func testHomeRefreshKeepsPartnerUntilRetry() {
+    checkDiaryRefresh(empty: false)
+  }
+
+  private func checkDiaryRefresh(empty: Bool) {
+    let app = launch(scenario: empty ? "emptyContent" : "calendarUX", extraArguments: ["--fail-first-diary-refresh"])
+    let latest = app.buttons["relationship.latestDiary"]
+    let previous = empty ? app.buttons["전체 일기 보기, 최근 목록에 상대 일기가 없어요"] : latest
+    guard previous.waitForExistence(timeout: 7) else { return XCTFail("Missing initial diary state") }
+    let label = previous.label
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+      .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+    let retry = app.buttons["relationship.retryDiary"]
+    guard retry.waitForExistence(timeout: 6) else { return XCTFail("Missing diary refresh failure and retry") }
+    XCTAssertTrue(retry.label.contains("최신 일기를 불러오지 못했어요"))
+    XCTAssertTrue(retry.label.contains("다시 시도"))
+    XCTAssertEqual(previous.label, label)
+    retry.tap()
+    XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(latest.waitForExistence(timeout: 5))
+    XCTAssertTrue(latest.label.contains("상대의 산책"))
+  }
+
+  func testHomeShowsPartnerAboveDistinctMemory() {
+    let app = launch(scenario: "calendarUX")
+    let latest = app.buttons["relationship.latestDiary"]
+    guard latest.waitForExistence(timeout: 7) else { return XCTFail("Missing partner") }
+    XCTAssertTrue(latest.label.contains("상대의 산책"))
+    let memory = app.buttons["relationship.memory"]
+    XCTAssertTrue(memory.label.contains("긴 한국어 일기"))
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "HomeMixed"
+    shot.lifetime = .keepAlways
+    add(shot)
+    latest.tap()
+    XCTAssertTrue(app.descendants(matching: .any)["diary.detail.loaded"].waitForExistence(timeout: 5))
+    app.tabBars.buttons["우리 사이"].tap()
+    memory.tap()
+    XCTAssertTrue(app.descendants(matching: .any)["diary.entry.edit"].waitForExistence(timeout: 5))
+  }
+
+  func testHomeCreatesEventToday() {
+    let app = launch(scenario: "calendarUX")
+    let shortcut = app.buttons["relationship.createEvent"]
+    guard shortcut.waitForExistence(timeout: 7) else { return XCTFail("Missing event action") }
+    XCTAssertGreaterThanOrEqual(shortcut.frame.height, 44)
+    shortcut.tap()
+    assertCreateForm(in: app)
+    let field = app.textFields["calendar.title"]
+    field.tap()
+    field.typeText("Home event")
+    app.buttons["calendar.save"].tap()
+    XCTAssertTrue(app.staticTexts["Home event"].waitForExistence(timeout: 6))
+  }
+
   func testHomeOpensUpcomingEventOnItsDay() {
     let app = launch(scenario: "calendarUX")
     let shortcut = app.buttons["relationship.upcomingEvent"]

@@ -22,7 +22,7 @@ struct DiaryView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var model: DiaryModel
   @State private var newEntryMediaModel: MediaAttachmentComposerModel
-  @State private var isCreatingEntry = false
+  @Binding private var isCreatingEntry: Bool
   @State private var newEntryContent = ""
   @Binding private var navigationPath: [Int64]
 
@@ -36,6 +36,7 @@ struct DiaryView: View {
   init(
     model: DiaryModel,
     navigationPath: Binding<[Int64]>,
+    isCreatingEntry: Binding<Bool>,
     mediaService: any MediaServing,
     mediaUploader: any PresignedMediaUploading,
     mediaSessionCoordinator: TopLevelMediaSessionCoordinator,
@@ -45,6 +46,7 @@ struct DiaryView: View {
     _model = State(initialValue: model)
     _newEntryMediaModel = State(initialValue: newEntryMediaModel)
     _navigationPath = navigationPath
+    _isCreatingEntry = isCreatingEntry
     self.mediaService = mediaService
     self.mediaUploader = mediaUploader
     self.mediaSessionCoordinator = mediaSessionCoordinator

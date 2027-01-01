@@ -27,6 +27,7 @@ final class CalendarModel {
   private(set) var events: [CalendarEvent] = []
   private(set) var isLoading = false
   private(set) var isMutating = false
+  private(set) var saveRevision = 0
   private(set) var notice: String?
   private(set) var uncertainMutation = false
   private(set) var authenticationRequired = false
@@ -99,6 +100,17 @@ final class CalendarModel {
       upcoming = .failed
       if (error as? WoorisaiAPIError) == .credentialRejected { authenticationRequired = true }
     }
+  }
+
+  func prepareNewEventToday(now: Date = .now) {
+    externalSelectionRevision &+= 1
+    showDay(now)
+  }
+
+  func reloadDay(_ day: Date) {
+    let previousMonth = displayedMonth
+    showDay(day)
+    if displayedMonth == previousMonth { load() }
   }
 
   func openUpcoming(_ event: CalendarEvent, now: Date = .now) {
@@ -205,11 +217,21 @@ final class CalendarModel {
         guard !Task.isCancelled, epoch == sessionEpoch else { return }
         isMutating = false
         if (error as? WoorisaiAPIError) == .credentialRejected { authenticationRequired = true }
-        uncertainMutation = (error as? WoorisaiAPIError) == .transport
+        uncertainMutation = Self.isUncertain(error)
         notice = uncertainMutation ? "삭제 결과를 확인할 수 없어요. 재전송하지 말고 일정을 새로 확인해 주세요." : "삭제하지 못했어요. 다시 확인해 주세요."
       }
     }
   }
+  private static func isUncertain(_ error: any Error) -> Bool {
+    switch error as? WoorisaiAPIError {
+    case .credentialMissing, .credentialRejected, .invalidRequest, .forbidden, .notFound,
+      .conflict, .unsupportedMediaType, .untrustedOrigin:
+      return false
+    default:
+      return true
+    }
+  }
+
   func abandonUncertainMutation() { uncertainMutation = false; pendingDraft = nil; notice = nil }
 
   func checkCalendarAfterUncertainSave() {
@@ -243,6 +265,7 @@ final class CalendarModel {
         guard !Task.isCancelled, epoch == sessionEpoch else { return }
         events.removeAll { $0.id == event.id }; events.append(event)
         isMutating = false; pendingDraft = nil
+        saveRevision &+= 1
         let priorMonth = displayedMonth
         if !keepSelectedDayIfVisible || !overlaps(event, day: selectedDay) {
           showDay(event.startAt)
@@ -253,7 +276,7 @@ final class CalendarModel {
         guard !Task.isCancelled, epoch == sessionEpoch else { return }
         isMutating = false
         if (error as? WoorisaiAPIError) == .credentialRejected { authenticationRequired = true }
-        uncertainMutation = (error as? WoorisaiAPIError) == .transport
+        uncertainMutation = Self.isUncertain(error)
         if !uncertainMutation { pendingDraft = nil }
         notice = uncertainMutation ? "저장 결과를 확인할 수 없어요. 자동으로 다시 보내지 않아요." : "저장하지 못했어요. 입력을 확인해 주세요."
       }
