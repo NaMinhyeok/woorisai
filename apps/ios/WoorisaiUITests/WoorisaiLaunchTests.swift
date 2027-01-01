@@ -800,17 +800,22 @@ final class WoorisaiLaunchTests: XCTestCase {
     XCTAssertEqual(element("relationship.outgoingScore", in: app).value as? String, "82점")
     XCTAssertEqual(element("relationship.incomingScore", in: app).value as? String, "70점")
 
-    for id in ["relationship.createDiary", "relationship.createEvent"] {
-      let action = element(id, in: app)
-      XCTAssertTrue(action.isHittable)
-      XCTAssertGreaterThanOrEqual(action.frame.height, 44)
-      assertContainedHorizontally(action, in: app)
-    }
     XCTAssertFalse(element("relationship.memory", in: app).exists)
     let large = XCTAttachment(screenshot: app.screenshot())
     large.name = "HomeLarge"
     large.lifetime = .keepAlways
     add(large)
+
+    var previous = element("relationship.incomingScore", in: app)
+    for id in ["relationship.createDiary", "relationship.editScore.open", "relationship.createEvent"] {
+      let action = element(id, in: app)
+      XCTAssertLessThanOrEqual(previous.frame.maxY, action.frame.minY)
+      scrollToHittable(action, in: app)
+      XCTAssertTrue(action.isHittable)
+      XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+      assertContainedHorizontally(action, in: app)
+      previous = action
+    }
 
     openDiaryTab(in: app)
     XCTAssertTrue(element("diary.loaded", in: app).waitForExistence(timeout: 5))
@@ -979,6 +984,26 @@ final class WoorisaiLaunchTests: XCTestCase {
     XCTAssertTrue(viewer.waitForNonExistence(timeout: 5))
   }
 
+  func testHomePrioritizesBothScoresAndWritingBeforeUpdates() {
+    let app = launch(scenario: "diaryCRUD")
+    enterPIN("0123", participantSlot: 2, in: app)
+    let latest = element("relationship.latestDiary", in: app)
+    XCTAssertTrue(latest.waitForExistence(timeout: 10))
+    let write = element("relationship.createDiary", in: app)
+    let heart = element("relationship.editScore.open", in: app)
+    let event = element("relationship.createEvent", in: app)
+    for score in ["relationship.outgoingScore", "relationship.incomingScore"] {
+      XCTAssertLessThanOrEqual(element(score, in: app).frame.maxY, write.frame.minY)
+    }
+    for button in [write, heart, event] {
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+    }
+    XCTAssertTrue(write.isHittable && heart.isHittable)
+    XCTAssertLessThanOrEqual(write.frame.maxY, latest.frame.minY)
+    XCTAssertLessThanOrEqual(heart.frame.maxY, latest.frame.minY)
+    XCTAssertLessThanOrEqual(latest.frame.maxY, event.frame.minY)
+  }
+
   func testHomeOpensLatestDiaryDirectly() {
     let app = launch(scenario: "diaryCRUD")
     enterPIN("0123", participantSlot: 2, in: app)
@@ -996,7 +1021,10 @@ final class WoorisaiLaunchTests: XCTestCase {
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(element("diary.loaded", in: app).waitForExistence(timeout: 5))
     XCTAssertFalse(app.navigationBars.firstMatch.exists)
-    XCTAssertTrue(element("diary.entry.501.open", in: app).exists)
+    let entry = element("diary.entry.501.open", in: app)
+    XCTAssertTrue(entry.exists)
+    XCTAssertTrue(entry.label.contains("2023년"), entry.label)
+    XCTAssertTrue(entry.label.contains("댓글 2"), entry.label)
     XCTAssertFalse(element("diary.entry.501.conversation", in: app).exists)
     let diaryScreenshot = XCTAttachment(screenshot: app.screenshot())
     diaryScreenshot.name = "일기 첫 화면"

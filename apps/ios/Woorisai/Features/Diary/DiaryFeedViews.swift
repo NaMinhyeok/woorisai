@@ -12,9 +12,9 @@ struct DiaryEntryCard: View {
       NavigationLink(value: entry.id) {
         HStack(alignment: .top, spacing: WoorisaiSpacing.medium) {
           VStack(alignment: .leading, spacing: WoorisaiSpacing.small) {
-            Text(entry.createdAt, format: .dateTime.month().day().weekday(.abbreviated))
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(WoorisaiColor.Fg.neutralMuted)
+            Text(entry.createdAt.formatted(RecordDateStyle.day.weekday(.abbreviated)))
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(WoorisaiColor.Fg.neutral)
             Text(entry.content.isEmpty ? "사진과 첨부를 남긴 일기" : entry.content)
               .font(.body)
               .foregroundStyle(WoorisaiColor.Fg.neutral)
@@ -54,7 +54,7 @@ struct DiaryEntryCard: View {
   private var author: some View {
     Text(entry.isMine ? "\(entry.author.displayName) · 내 기록" : entry.author.displayName)
       .font(.footnote.weight(.semibold))
-      .foregroundStyle(WoorisaiColor.Fg.neutralMuted)
+      .foregroundStyle(WoorisaiColor.Fg.neutral)
   }
 
   private var counters: some View {
@@ -64,8 +64,8 @@ struct DiaryEntryCard: View {
       }
       Label("댓글 \(entry.commentCount)", systemImage: "bubble.left")
     }
-    .font(.caption)
-    .foregroundStyle(WoorisaiColor.Fg.neutralMuted)
+    .font(.footnote)
+    .foregroundStyle(WoorisaiColor.Fg.neutral)
   }
 }
 
