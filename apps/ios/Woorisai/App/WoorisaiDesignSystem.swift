@@ -224,10 +224,17 @@ extension View {
   }
 }
 
+enum RecordDateStyle {
+  static let day = Date.FormatStyle.dateTime.year().month(.wide).day().locale(Locale(identifier: "ko_KR"))
+  static let timestamp = day.hour().minute()
+}
+
 struct WarmBackground<Content: View>: View {
+  private let showsSparkles: Bool
   private let content: Content
 
-  init(@ViewBuilder content: () -> Content) {
+  init(showsSparkles: Bool = true, @ViewBuilder content: () -> Content) {
+    self.showsSparkles = showsSparkles
     self.content = content()
   }
 
@@ -246,6 +253,7 @@ struct WarmBackground<Content: View>: View {
       .allowsHitTesting(false)
 
       Canvas { context, size in
+        guard showsSparkles else { return }
         // Tiny paper-cut sparkles, not character art; keep the page calm behind text.
         let sparkles: [(CGPoint, CGFloat, Color)] = [
           (CGPoint(x: size.width * 0.12, y: size.height * 0.16), 6, WoorisaiColor.Decor.dotWarm),

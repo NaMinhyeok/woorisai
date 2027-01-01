@@ -230,7 +230,7 @@ struct DiaryView: View {
   }
 
   private var diaryList: some View {
-    WarmBackground {
+    WarmBackground(showsSparkles: false) {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: WoorisaiSpacing.regular) {
           if !model.entries.isEmpty { diaryListHeader }

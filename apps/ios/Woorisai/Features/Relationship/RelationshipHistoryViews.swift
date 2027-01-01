@@ -118,45 +118,6 @@ struct RelationshipHistoryArchiveView: View {
   }
 }
 
-struct HistoryTimelineRow: View {
-  let change: RelationshipScoreChange
-  let isLast: Bool
-  let mediaService: any MediaServing
-  let onAuthenticationRequired: @MainActor () -> Void
-
-  var body: some View {
-    HStack(alignment: .top, spacing: WoorisaiSpacing.small) {
-      VStack(spacing: 0) {
-        Circle()
-          .fill(WoorisaiColor.Bg.brandVivid)
-          .frame(width: 12, height: 12)
-          .overlay {
-            Circle()
-              .stroke(WoorisaiColor.Bg.layerBasement, lineWidth: 3)
-          }
-          .padding(.top, WoorisaiSpacing.large)
-
-        if !isLast {
-          Rectangle()
-            .fill(WoorisaiColor.Stroke.neutralWeak)
-            .frame(width: 1)
-            .frame(maxHeight: .infinity)
-        }
-      }
-      .frame(width: 16)
-
-      ScoreChangeRow(
-        change: change,
-        mediaService: mediaService,
-        onAuthenticationRequired: onAuthenticationRequired,
-        reasonDisplay: .historySummary,
-        linksToThread: true
-      )
-      .padding(.bottom, isLast ? 0 : WoorisaiSpacing.medium)
-    }
-  }
-}
-
 enum ScoreChangeReasonDisplay {
   case historySummary
   case threadDetail
@@ -218,9 +179,9 @@ struct ScoreChangeRow: View {
             )
             .font(.subheadline.weight(.heavy))
             .foregroundStyle(WoorisaiColor.Fg.neutral)
-            Text(change.createdAt.formatted(date: .abbreviated, time: .shortened))
-              .font(.caption2)
-              .foregroundStyle(WoorisaiColor.Fg.neutralMuted)
+            Text(change.createdAt.formatted(RecordDateStyle.timestamp))
+              .font(.footnote)
+              .foregroundStyle(WoorisaiColor.Fg.neutral)
           }
           if !dynamicTypeSize.isAccessibilitySize {
             Spacer(minLength: WoorisaiSpacing.small)

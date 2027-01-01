@@ -90,26 +90,21 @@ struct RelationshipHomeUpdates: View {
   let openDiary: @MainActor (Int64?) -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: WoorisaiSpacing.small) {
-      Text("둘의 소식")
-        .font(.title3.bold())
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("relationship.hero")
-      let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+    VStack(spacing: 0) {
+      diaryRow
+      Divider().accessibilityHidden(true)
+      let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
       layout {
-        action("일기 쓰기", symbol: "square.and.pencil", perform: createDiary)
-          .accessibilityIdentifier("relationship.createDiary")
-        action("일정 추가", symbol: "calendar.badge.plus", perform: createEvent)
-          .accessibilityIdentifier("relationship.createEvent")
-      }
-      .disabled(!canNavigate)
-      WarmSurface {
-        VStack(spacing: 0) {
-          upcomingRow
-          Divider().accessibilityHidden(true)
-          diaryRow
+        upcomingRow
+        Button(action: createEvent) {
+          Text("일정 추가")
+            .font(.subheadline.bold())
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 44, minHeight: WoorisaiControlMetric.minimumTapTarget)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, WoorisaiSpacing.regular)
+        .disabled(!canNavigate)
+        .accessibilityIdentifier("relationship.createEvent")
       }
     }
   }
@@ -136,8 +131,9 @@ struct RelationshipHomeUpdates: View {
     case .event(let event):
       let now = Date.now
       let start = max(event.startAt, now)
-      let day = Calendar.current.isDateInToday(start) ? "오늘" : start.formatted(.dateTime.month().day().weekday(.abbreviated))
-      let time = event.allDay ? "종일" : event.startAt < now ? "진행 중" : event.startAt.formatted(date: .omitted, time: .shortened)
+      let day = Calendar.current.isDateInToday(start) ? "오늘" : start.formatted(RecordDateStyle.day)
+      let time = event.allDay ? "종일" : event.startAt < now ? "진행 중" : event.startAt.formatted(
+        .dateTime.hour().minute().locale(Locale(identifier: "ko_KR")))
       shortcut("다음 약속 · \(day) \(time)", event.title, symbol: "calendar") { openCalendar(event) }
         .accessibilityIdentifier("relationship.upcomingEvent")
     }
@@ -159,7 +155,7 @@ struct RelationshipHomeUpdates: View {
       }
       let partner = diary.entries.first { !$0.isMine }
       if let partner {
-        diaryShortcut("최근 일기 · \(partner.author.displayName)", entry: partner, symbol: "book.closed")
+        diaryShortcut("최근 일기 · \(partner.createdAt.formatted(RecordDateStyle.day))", entry: partner, symbol: "book.closed")
           .accessibilityIdentifier("relationship.latestDiary")
       } else {
         shortcut("전체 일기 보기", "최근 목록에 상대 일기가 없어요", symbol: "book.closed") { openDiary(nil) }
@@ -167,7 +163,7 @@ struct RelationshipHomeUpdates: View {
       let today = Calendar.current.startOfDay(for: .now)
       if let memory = diary.entries.first(where: { $0.id != partner?.id && $0.createdAt < today }) {
         Divider().accessibilityHidden(true)
-        let date = memory.createdAt.formatted(date: .abbreviated, time: .omitted)
+        let date = memory.createdAt.formatted(RecordDateStyle.day)
         diaryShortcut("우리, 이런 날도 있었어 · \(date)", entry: memory, symbol: "clock.arrow.circlepath")
           .accessibilityIdentifier("relationship.memory")
       }
@@ -176,9 +172,16 @@ struct RelationshipHomeUpdates: View {
 
   private func diaryShortcut(_ title: String, entry: DiaryEntry, symbol: String) -> some View {
     let preview = entry.content.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    return shortcut(title, preview.isEmpty ? "첨부가 있는 일기" : String(preview.prefix(100)), symbol: symbol) {
+    let detail = preview.isEmpty ? "첨부가 있는 일기" : String(preview.prefix(100))
+    return Button {
       openDiary(entry.id)
+    } label: {
+      summary(title, detail, symbol: symbol, showsChevron: true, author: entry.author.displayName)
+        .contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
+    .disabled(!canNavigate)
+    .accessibilityLabel("\(title), \(entry.author.displayName), \(detail)")
   }
 
   private func shortcut(_ title: String, _ detail: String, symbol: String, action: @escaping @MainActor () -> Void) -> some View {
@@ -190,15 +193,21 @@ struct RelationshipHomeUpdates: View {
     .accessibilityLabel("\(title), \(detail)")
   }
 
-  private func summary(_ title: String, _ detail: String, symbol: String, showsChevron: Bool = false) -> some View {
+  private func summary(
+    _ title: String, _ detail: String, symbol: String, showsChevron: Bool = false, author: String? = nil
+  ) -> some View {
     HStack(spacing: WoorisaiSpacing.medium) {
       Image(systemName: symbol).foregroundStyle(WoorisaiColor.Fg.brand).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: WoorisaiSpacing.xSmall) {
-        Text(title).font(.caption).foregroundStyle(WoorisaiColor.Fg.neutralMuted)
+        Text(title).font(.footnote).foregroundStyle(WoorisaiColor.Fg.neutral)
           .fixedSize(horizontal: false, vertical: true)
         Text(detail).font(.subheadline.weight(.semibold)).foregroundStyle(WoorisaiColor.Fg.neutral)
           .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
           .fixedSize(horizontal: false, vertical: true)
+        if let author {
+          Text(author).font(.footnote).foregroundStyle(WoorisaiColor.Fg.neutral)
+            .lineLimit(1)
+        }
       }
       Spacer(minLength: 0)
       if showsChevron {
@@ -212,6 +221,7 @@ struct RelationshipHomeUpdates: View {
 }
 
 struct RelationshipView: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var model: RelationshipModel
   @State private var scoreMediaModel: MediaAttachmentComposerModel
@@ -383,22 +393,15 @@ struct RelationshipView: View {
   }
 
   private var relationshipDashboard: some View {
-    WarmBackground {
+    WarmBackground(showsSparkles: false) {
       ScrollView {
         VStack(alignment: .leading, spacing: WoorisaiSpacing.regular) {
-          updates
-
           if let scores = model.scores {
             scoreOverview(scores)
           }
 
-          PrimaryHeartButton(
-            "마음 남기기",
-            isEnabled: model.scores != nil && model.scoreSubmissionState != .submitting,
-            action: openScoreComposer
-          )
-          .accessibilityHint("내가 상대에게 보내는 점수와 선택적인 이유, 사진을 기록합니다.")
-          .accessibilityIdentifier("relationship.editScore.open")
+          writingActions
+          updates
 
           if let notice = model.notice {
             noticeCard(notice, identifier: "relationship.notice")
@@ -420,6 +423,38 @@ struct RelationshipView: View {
       }
     }
     .accessibilityIdentifier("relationship.loaded")
+  }
+
+  private var writingActions: some View {
+    VStack(alignment: .leading, spacing: WoorisaiSpacing.small) {
+      Text("오늘의 기록")
+        .font(.headline)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("relationship.hero")
+      let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+      layout {
+        Button(action: updates.createDiary) {
+          Label("일기 쓰기", systemImage: "square.and.pencil")
+            .frame(maxWidth: .infinity, minHeight: WoorisaiControlMetric.minimumTapTarget)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(WoorisaiColor.Bg.brandSolid)
+        .foregroundStyle(WoorisaiColor.Fg.brandContrast)
+        .disabled(!updates.canNavigate)
+        .accessibilityIdentifier("relationship.createDiary")
+
+        Button(action: openScoreComposer) {
+          Label("마음 남기기", systemImage: "heart")
+            .frame(maxWidth: .infinity, minHeight: WoorisaiControlMetric.minimumTapTarget)
+        }
+        .buttonStyle(.bordered)
+        .disabled(model.scores == nil || model.scoreSubmissionState == .submitting || !updates.canNavigate)
+        .accessibilityHint("내가 상대에게 보내는 점수와 선택적인 이유, 사진을 기록합니다.")
+        .accessibilityIdentifier("relationship.editScore.open")
+      }
+      .font(.body.weight(.semibold))
+      .fixedSize(horizontal: false, vertical: true)
+    }
   }
 
   private func scoreOverview(_ scores: RelationshipScores) -> some View {
@@ -509,13 +544,14 @@ struct RelationshipView: View {
         }
         .accessibilityIdentifier("relationship.history.empty")
       } else {
-        LazyVStack(spacing: 0) {
+        LazyVStack(spacing: WoorisaiSpacing.medium) {
           ForEach(Array(model.changes.prefix(3))) { change in
-            HistoryTimelineRow(
+            ScoreChangeRow(
               change: change,
-              isLast: change.id == model.changes.prefix(3).last?.id,
               mediaService: mediaService,
-              onAuthenticationRequired: onAuthenticationRequired
+              onAuthenticationRequired: onAuthenticationRequired,
+              reasonDisplay: .historySummary,
+              linksToThread: true
             )
           }
         }
