@@ -131,7 +131,15 @@ final class DiaryModel {
   private(set) var rejectedMediaMutation: RejectedMediaMutation?
   private(set) var lastConflictEditorInvalidation: Conflict?
   private(set) var authenticationRequired = false
-  private(set) var listNotice: String?
+  private(set) var refreshNotice: String?
+  private var pageNotice: String?
+  var listNotice: String? { refreshNotice ?? pageNotice }
+
+  private func clearListNotices() {
+    refreshNotice = nil
+    pageNotice = nil
+  }
+
   /// Detail-screen read failures. Kept separate from `mutationNotice` so the list screen never
   /// renders a message about "작성 중인 내용" that belongs to the detail conversation.
   private(set) var detailNotice: String?
@@ -220,7 +228,7 @@ final class DiaryModel {
     let keepsVisibleContent = preservingVisibleContent && listState == .loaded
     if !keepsVisibleContent {
       listState = .loading
-      listNotice = nil
+      clearListNotices()
     }
 
     listTask = Task { @MainActor [weak self] in
@@ -229,6 +237,7 @@ final class DiaryModel {
         try Task.checkCancellation()
         guard let self, self.listGeneration == generation else { return }
         self.entries = page.entries
+        self.clearListNotices()
         self.currentPage = page.pageNumber
         self.hasNextPage = page.hasNext
         self.totalCount = page.totalCount
@@ -245,7 +254,7 @@ final class DiaryModel {
         }
         if keepsVisibleContent {
           self.listState = .loaded
-          self.listNotice = "최신 일기 확인이 중단됐어요. 현재 목록은 그대로 두었어요."
+          self.refreshNotice = "최신 일기 확인이 중단됐어요. 현재 목록은 그대로 두었어요."
         } else {
           self.listState = .failed
         }
@@ -258,7 +267,7 @@ final class DiaryModel {
         }
         if keepsVisibleContent {
           self.listState = .loaded
-          self.listNotice = "최신 일기를 불러오지 못했어요. 현재 목록은 그대로 두었어요."
+          self.refreshNotice = "최신 일기를 불러오지 못했어요. 현재 목록은 그대로 두었어요."
           return
         }
         self.listState =
@@ -291,6 +300,7 @@ final class DiaryModel {
         var knownIDs = Set(self.entries.map(\.id))
         let freshEntries = page.entries.filter { knownIDs.insert($0.id).inserted }
         self.entries.append(contentsOf: freshEntries)
+        self.pageNotice = nil
         self.currentPage = page.pageNumber
         self.hasNextPage = page.hasNext
         self.totalCount = page.totalCount
@@ -301,7 +311,7 @@ final class DiaryModel {
         guard let self, self.listGeneration == generation else { return }
         self.pageTask = nil
         if self.handleAuthenticationFailure(error) { return }
-        self.listNotice = "다음 일기를 불러오지 못했어요. 다시 시도해 주세요."
+        self.pageNotice = "다음 일기를 불러오지 못했어요. 다시 시도해 주세요."
       }
     }
   }
@@ -752,7 +762,7 @@ final class DiaryModel {
   }
 
   func dismissNotices() {
-    listNotice = nil
+    clearListNotices()
     detailNotice = nil
     mutationNotice = nil
     mutationToast = nil
@@ -926,7 +936,7 @@ final class DiaryModel {
     rejectedMediaMutation = nil
     lastConflictEditorInvalidation = nil
     authenticationRequired = false
-    listNotice = nil
+    clearListNotices()
     detailNotice = nil
     mutationNotice = nil
     mutationToast = nil
@@ -1136,7 +1146,7 @@ final class DiaryModel {
     selectedEntryID = nil
     selectedDetail = nil
     conflict = nil
-    listNotice = nil
+    clearListNotices()
     detailNotice = nil
     mutationNotice = nil
     mutationToast = nil

@@ -80,9 +80,12 @@ enum RelationshipDestination: Hashable, Sendable {
 }
 
 struct RelationshipHomeUpdates: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
   let calendar: CalendarModel
   let diary: DiaryModel
   let canNavigate: Bool
+  let createDiary: @MainActor () -> Void
+  let createEvent: @MainActor () -> Void
   let openCalendar: @MainActor (CalendarEvent?) -> Void
   let openDiary: @MainActor (Int64?) -> Void
 
@@ -92,6 +95,14 @@ struct RelationshipHomeUpdates: View {
         .font(.title3.bold())
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("relationship.hero")
+      let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+      layout {
+        action("일기 쓰기", symbol: "square.and.pencil", perform: createDiary)
+          .accessibilityIdentifier("relationship.createDiary")
+        action("일정 추가", symbol: "calendar.badge.plus", perform: createEvent)
+          .accessibilityIdentifier("relationship.createEvent")
+      }
+      .disabled(!canNavigate)
       WarmSurface {
         VStack(spacing: 0) {
           upcomingRow
@@ -101,6 +112,17 @@ struct RelationshipHomeUpdates: View {
         .padding(.horizontal, WoorisaiSpacing.regular)
       }
     }
+  }
+
+  private func action(_ title: String, symbol: String, perform: @escaping @MainActor () -> Void) -> some View {
+    Button(action: perform) {
+      Label(title, systemImage: symbol)
+        .font(.body.weight(.semibold))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, minHeight: WoorisaiControlMetric.minimumTapTarget)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.bordered)
   }
 
   @ViewBuilder private var upcomingRow: some View {
@@ -113,7 +135,8 @@ struct RelationshipHomeUpdates: View {
       shortcut("다음 약속", "불러오지 못했어요 · 일정 보기", symbol: "calendar") { openCalendar(nil) }
     case .event(let event):
       let now = Date.now
-      let day = max(event.startAt, now).formatted(.dateTime.month().day().weekday(.abbreviated))
+      let start = max(event.startAt, now)
+      let day = Calendar.current.isDateInToday(start) ? "오늘" : start.formatted(.dateTime.month().day().weekday(.abbreviated))
       let time = event.allDay ? "종일" : event.startAt < now ? "진행 중" : event.startAt.formatted(date: .omitted, time: .shortened)
       shortcut("다음 약속 · \(day) \(time)", event.title, symbol: "calendar") { openCalendar(event) }
         .accessibilityIdentifier("relationship.upcomingEvent")
@@ -127,15 +150,34 @@ struct RelationshipHomeUpdates: View {
     case .unavailable, .failed:
       shortcut("최근 일기", "불러오지 못했어요 · 일기 보기", symbol: "book.closed") { openDiary(nil) }
     case .loaded:
-      if let entry = diary.entries.first {
-        let preview = entry.content.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        shortcut("최근 일기 · \(entry.author.displayName)", preview.isEmpty ? "첨부가 있는 일기" : preview, symbol: "book.closed") {
-          openDiary(entry.id)
+      if let notice = diary.refreshNotice {
+        action("\(notice) 다시 시도", symbol: "arrow.clockwise") {
+          diary.reload(preservingVisibleContent: true)
         }
-        .accessibilityIdentifier("relationship.latestDiary")
-      } else {
-        shortcut("최근 일기", "아직 함께 남긴 일기가 없어요", symbol: "book.closed") { openDiary(nil) }
+        .disabled(!canNavigate)
+        .accessibilityIdentifier("relationship.retryDiary")
       }
+      let partner = diary.entries.first { !$0.isMine }
+      if let partner {
+        diaryShortcut("최근 일기 · \(partner.author.displayName)", entry: partner, symbol: "book.closed")
+          .accessibilityIdentifier("relationship.latestDiary")
+      } else {
+        shortcut("전체 일기 보기", "최근 목록에 상대 일기가 없어요", symbol: "book.closed") { openDiary(nil) }
+      }
+      let today = Calendar.current.startOfDay(for: .now)
+      if let memory = diary.entries.first(where: { $0.id != partner?.id && $0.createdAt < today }) {
+        Divider().accessibilityHidden(true)
+        let date = memory.createdAt.formatted(date: .abbreviated, time: .omitted)
+        diaryShortcut("우리, 이런 날도 있었어 · \(date)", entry: memory, symbol: "clock.arrow.circlepath")
+          .accessibilityIdentifier("relationship.memory")
+      }
+    }
+  }
+
+  private func diaryShortcut(_ title: String, entry: DiaryEntry, symbol: String) -> some View {
+    let preview = entry.content.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return shortcut(title, preview.isEmpty ? "첨부가 있는 일기" : String(preview.prefix(100)), symbol: symbol) {
+      openDiary(entry.id)
     }
   }
 
@@ -153,8 +195,10 @@ struct RelationshipHomeUpdates: View {
       Image(systemName: symbol).foregroundStyle(WoorisaiColor.Fg.brand).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: WoorisaiSpacing.xSmall) {
         Text(title).font(.caption).foregroundStyle(WoorisaiColor.Fg.neutralMuted)
+          .fixedSize(horizontal: false, vertical: true)
         Text(detail).font(.subheadline.weight(.semibold)).foregroundStyle(WoorisaiColor.Fg.neutral)
-          .lineLimit(2)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+          .fixedSize(horizontal: false, vertical: true)
       }
       Spacer(minLength: 0)
       if showsChevron {
@@ -518,12 +562,16 @@ struct RelationshipView: View {
     @ViewBuilder content: () -> Content
   ) -> some View {
     WarmBackground {
-      BrandedStateCard {
+      ScrollView {
         VStack(spacing: WoorisaiSpacing.regular) {
-          content()
+          updates
+          BrandedStateCard {
+            VStack(spacing: WoorisaiSpacing.regular) { content() }
+          }
         }
+        .frame(maxWidth: 680)
+        .padding(WoorisaiSpacing.regular)
       }
-      .padding(WoorisaiSpacing.regular)
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier(identifier)

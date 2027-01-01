@@ -800,6 +800,18 @@ final class WoorisaiLaunchTests: XCTestCase {
     XCTAssertEqual(element("relationship.outgoingScore", in: app).value as? String, "82점")
     XCTAssertEqual(element("relationship.incomingScore", in: app).value as? String, "70점")
 
+    for id in ["relationship.createDiary", "relationship.createEvent"] {
+      let action = element(id, in: app)
+      XCTAssertTrue(action.isHittable)
+      XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+      assertContainedHorizontally(action, in: app)
+    }
+    XCTAssertFalse(element("relationship.memory", in: app).exists)
+    let large = XCTAttachment(screenshot: app.screenshot())
+    large.name = "HomeLarge"
+    large.lifetime = .keepAlways
+    add(large)
+
     openDiaryTab(in: app)
     XCTAssertTrue(element("diary.loaded", in: app).waitForExistence(timeout: 5))
     openDiaryDetail(entryID: 501, in: app)
@@ -969,7 +981,7 @@ final class WoorisaiLaunchTests: XCTestCase {
 
   func testHomeOpensLatestDiaryDirectly() {
     let app = launch(scenario: "diaryCRUD")
-    enterPIN("0123", participantSlot: 1, in: app)
+    enterPIN("0123", participantSlot: 2, in: app)
     let latest = element("relationship.latestDiary", in: app)
     guard latest.waitForExistence(timeout: 10) else { return XCTFail("Missing latest diary shortcut") }
     XCTAssertTrue(latest.isHittable)
@@ -1305,10 +1317,10 @@ final class WoorisaiLaunchTests: XCTestCase {
     enterPIN("0123", participantSlot: 1, in: app)
     XCTAssertTrue(element("relationship.loaded", in: app).waitForExistence(timeout: 5))
 
-    openDiaryTab(in: app)
-    XCTAssertTrue(element("diary.loaded", in: app).waitForExistence(timeout: 5))
-    let openComposer = element("diary.createEntry.open", in: app)
-    XCTAssertTrue(openComposer.waitForExistence(timeout: 5))
+    XCTAssertFalse(element("relationship.latestDiary", in: app).exists)
+    let openComposer = element("relationship.createDiary", in: app)
+    guard openComposer.waitForExistence(timeout: 5) else { return XCTFail("Missing diary action") }
+    XCTAssertGreaterThanOrEqual(openComposer.frame.height, 44)
     openComposer.tap()
 
     let content = element("diary.entry.content", in: app)
@@ -1332,9 +1344,10 @@ final class WoorisaiLaunchTests: XCTestCase {
     reload.tap()
     XCTAssertTrue(content.waitForNonExistence(timeout: 10))
 
-    XCTAssertTrue(openComposer.waitForExistence(timeout: 10))
-    XCTAssertTrue(waitForEnabled(openComposer, timeout: 10))
-    openComposer.tap()
+    let resume = element("diary.createEntry.open", in: app)
+    XCTAssertTrue(resume.waitForExistence(timeout: 10))
+    XCTAssertTrue(waitForEnabled(resume, timeout: 10))
+    resume.tap()
     XCTAssertTrue(content.waitForExistence(timeout: 5))
     XCTAssertTrue((content.value as? String)?.contains("E2E unknown outcome draft") == true)
     XCTAssertTrue(recovery.waitForExistence(timeout: 5))

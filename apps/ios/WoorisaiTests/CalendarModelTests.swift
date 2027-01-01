@@ -7,6 +7,41 @@ import WoorisaiAPI
 @MainActor
 struct CalendarModelTests {
   @Test
+  func homeCreationResetsPreviousMonthToLocalToday() {
+    let model = CalendarModel(service: CalendarServiceStub(), initialDate: date("2026-11-01T00:00:00Z"), timeZone: .gmt)
+    model.prepareNewEventToday(now: date("2027-01-02T18:00:00Z"))
+    #expect(model.selectedDay == date("2027-01-02T00:00:00Z"))
+    #expect(model.displayedMonth == date("2027-01-01T00:00:00Z"))
+    model.clear()
+  }
+
+  @Test
+  func repeatedSaveWhileResponseIsDelayedPublishesOnce() async throws {
+    let service = CalendarServiceStub()
+    await service.setCreateDelay(true)
+    let saved = event()
+    await service.setEvents([saved])
+    let model = CalendarModel(service: service, initialDate: saved.startAt, timeZone: .gmt)
+    let draft = try CalendarEventDraft(
+      title: saved.title, startAt: saved.startAt, endAt: saved.endAt,
+      allDay: false, note: nil, kind: saved.kind
+    )
+    model.create(draft)
+    await eventually { await service.createCount == 1 }
+    for _ in 0..<5 { model.create(draft) }
+    #expect(model.requiresNavigationProtection)
+    #expect(model.pendingDraft == draft)
+    #expect(model.saveRevision == 0)
+    await service.releaseCreate()
+    await eventually { !model.isMutating && !model.isLoading }
+    #expect(await service.createCount == 1)
+    #expect(model.saveRevision == 1)
+    #expect(model.events == [saved])
+    #expect(model.pendingDraft == nil)
+    #expect(!model.requiresNavigationProtection)
+  }
+
+  @Test
   func clearedSessionCannotPublishLateMutationResponse() async throws {
     let service = CalendarServiceStub()
     await service.setCreateDelay(true)
@@ -20,6 +55,9 @@ struct CalendarModelTests {
     await eventually { await service.createCompleted }
     try? await Task.sleep(for: .milliseconds(20))
     #expect(model.events.isEmpty)
+    #expect(model.pendingDraft == nil)
+    #expect(model.saveRevision == 0)
+    #expect(!model.requiresNavigationProtection)
     #expect(await service.lastRange == nil)
     #expect(!model.isMutating)
   }
@@ -141,14 +179,17 @@ struct CalendarModelTests {
     #expect(await service.lastRange == CalendarDateRange(from: "2026-12-01", to: "2026-12-31"))
   }
 
-  @Test
-  func uncertainWriteKeepsDraftWithoutAutomaticResend() async throws {
+  @Test(arguments: [WoorisaiAPIError.transport, .schemaDrift, .undocumentedResponse(statusCode: 502)])
+  func uncertainWriteKeepsDraftWithoutAutomaticResend(failure: WoorisaiAPIError) async throws {
     let service = CalendarServiceStub()
-    await service.setFailure(.transport)
+    await service.setFailure(failure)
     let model = CalendarModel(service: service, initialDate: date("2026-11-25T12:00:00Z"), timeZone: .gmt)
     let draft = try CalendarEventDraft(title: "저녁", startAt: date("2026-11-25T12:00:00Z"), endAt: date("2026-11-25T13:00:00Z"), allDay: false, note: nil, kind: .ours)
     model.create(draft)
+    model.create(draft)
     await eventually { model.uncertainMutation }
+    model.create(draft)
+    #expect(model.saveRevision == 0)
     #expect(await service.createCount == 1)
     #expect(model.pendingDraft == draft)
     #expect(model.requiresNavigationProtection)

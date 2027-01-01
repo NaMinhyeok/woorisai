@@ -27,7 +27,7 @@ struct CalendarView: View {
   let participant: AuthenticatedParticipant
   @State private var detailID: Int64?
   @State private var editor: CalendarEvent?
-  @State private var creating = false
+  @Binding var creating: Bool
   @State private var deleting: CalendarEvent?
   @State private var monthDirection: CGFloat = 1
   @State private var dayRowsHeight: CGFloat?
@@ -80,7 +80,7 @@ struct CalendarView: View {
       Text(notice).foregroundStyle(WoorisaiColor.Fg.critical)
       Button("다시 불러오기") { model.load() }
     }
-    if model.uncertainMutation {
+    if model.uncertainMutation, !creating, editor == nil {
       Button("재전송 없이 초안 정리") { model.abandonUncertainMutation() }
     }
   }
@@ -441,6 +441,7 @@ private struct CalendarEditor: View {
   @State private var showsMissingTitle = false
   @State private var confirmsDiscard = false
   @State private var confirmsCheckAfterUncertainSave = false
+  @State private var inspecting = false
   @State private var error: String?
   @FocusState private var titleFocused: Bool
 
@@ -463,6 +464,9 @@ private struct CalendarEditor: View {
   var body: some View {
     NavigationStack {
       Form {
+        if model.uncertainMutation, let draft = model.pendingDraft {
+          inspection(for: draft)
+        }
         Group {
           TextField("제목", text: $fields.title)
             .focused($titleFocused)
@@ -549,11 +553,31 @@ private struct CalendarEditor: View {
       } message: {
         Text("초안은 사라지고 작성한 날짜의 일정을 다시 불러와요. 저장 요청을 다시 보내지 않아요.")
       }
-      .onChange(of: model.isMutating) { wasMutating, mutating in
-        if wasMutating && !mutating && model.notice == nil {
-          dismiss()
-        }
-        if wasMutating && !mutating { error = model.notice }
+      .onChange(of: model.saveRevision) { dismiss() }
+      .onChange(of: model.notice) { error = model.notice }
+    }
+  }
+
+  private func inspection(for draft: CalendarEventDraft) -> some View {
+    Section {
+      Button("서버 일정 확인") {
+        inspecting = true
+        model.reloadDay(draft.startAt)
+      }
+      .accessibilityIdentifier("calendar.inspect")
+      .disabled(model.isLoading)
+      if inspecting {
+        if model.isLoading { ProgressView("확인 중") }
+        else if model.notice != nil { Text("확인하지 못했어요. 다시 확인해 주세요.") }
+        else if model.events.contains(where: { candidate in
+          (event.map { $0.id == candidate.id } ?? (candidate.author.slot == participant.slot))
+            && candidate.title == draft.title && candidate.startAt == draft.startAt
+            && candidate.endAt == draft.endAt && candidate.kind == draft.kind
+            && candidate.note == draft.note && candidate.allDay == draft.allDay
+        }) {
+          Text("같은 내용의 일정이 있어요. 다시 등록하지 말고 목록을 확인해 주세요.")
+            .accessibilityIdentifier("calendar.match")
+        } else { Text("일치하는 일정을 찾지 못했어요. 저장 여부는 아직 알 수 없어요.") }
       }
     }
   }
@@ -574,6 +598,7 @@ private struct CalendarEditor: View {
       let start = fields.allDay ? Calendar.current.startOfDay(for: fields.startAt) : fields.startAt
       let draft = try CalendarEventDraft(title: fields.title, startAt: start, endAt: end, allDay: fields.allDay, note: fields.note.isEmpty ? nil : fields.note, kind: fields.kind)
       titleFocused = false
+      error = nil
       if let event { model.update(event, draft: draft, as: participant.slot) }
       else { model.create(draft) }
     } catch { self.error = "제목과 시작·종료 시각을 확인해 주세요." }
